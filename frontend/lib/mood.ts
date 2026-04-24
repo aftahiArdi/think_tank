@@ -36,3 +36,13 @@ export function colorForValue(v: number): string {
   const clamped = Math.max(1, Math.min(7, Math.round(v))) as MoodValue;
   return MOOD_COLORS[clamped];
 }
+
+export const MOOD_DESCRIPTORS: Record<MoodValue, string[]> = {
+  1: ["Angry", "Anxious", "Disgusted", "Hopeless", "Overwhelmed", "Scared", "Stressed"],
+  2: ["Anxious", "Ashamed", "Disappointed", "Discouraged", "Frustrated", "Guilty", "Lonely", "Sad", "Worried"],
+  3: ["Anxious", "Annoyed", "Drained", "Embarrassed", "Irritated", "Jealous"],
+  4: ["Calm", "Content", "Indifferent", "Surprised"],
+  5: ["Amused", "Hopeful", "Peaceful", "Relieved"],
+  6: ["Brave", "Confident", "Grateful", "Proud", "Satisfied"],
+  7: ["Amazed", "Excited", "Happy", "Joyful", "Passionate"],
+};
