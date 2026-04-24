@@ -1087,13 +1087,17 @@ def create_mood():
     if not isinstance(mood_value, int) or mood_value < 1 or mood_value > 7:
         return jsonify({'error': 'mood_value must be an integer 1-7'}), 400
 
+    label = data.get('label') or None
+    if label is not None and not isinstance(label, str):
+        return jsonify({'error': 'label must be a string'}), 400
+
     try:
         conn = get_conn()
         cursor = conn.cursor()
         vancouver_time = datetime.now(VANCOUVER_TZ).strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute(
-            'INSERT INTO moods (mood_value, timestamp, user_id) VALUES (?, ?, ?)',
-            (mood_value, vancouver_time, user_id)
+            'INSERT INTO moods (mood_value, timestamp, user_id, label) VALUES (?, ?, ?, ?)',
+            (mood_value, vancouver_time, user_id, label)
         )
         mood_id = cursor.lastrowid
         conn.commit()
@@ -1102,7 +1106,7 @@ def create_mood():
             'id': mood_id,
             'mood_value': mood_value,
             'timestamp': vancouver_time,
-            'label': None,
+            'label': label,
             'cause': None,
             'idea_id': None,
         }), 201
