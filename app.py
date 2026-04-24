@@ -1534,30 +1534,37 @@ _summary_jobs_lock = threading.Lock()
 _summary_jobs: dict = {}
 
 
-def _build_summary_prompt(ideas_blob: str) -> str:
+def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
     """Build the Ollama prompt for daily summaries. Optimised for small models
     (llama3.2:3b) — one-shot example, explicit structure, low instruction density."""
+    mood_section = f"\nMood check-ins:\n{moods_blob}\n" if moods_blob else ""
     return (
         "You are summarizing someone's personal journal entries from one day.\n\n"
         "Rules:\n"
         "1. Write exactly 3-5 sentences in second person ('you').\n"
-        "2. First sentence: the overall vibe/emotional tone of the day in one line.\n"
+        "2. First sentence: the overall vibe/emotional tone of the day in one line. "
+        "If mood check-ins are provided, weave them in naturally.\n"
         "3. Middle sentences: main themes, recurring threads, and anything notable.\n"
         "4. Last sentence: any decisions made or action items, starting with '→'. "
         "If there are none, skip this.\n"
         "5. Only describe what is written. Do not invent or assume anything.\n"
         "6. No headings, no bullet points, no preamble. Just the paragraph.\n\n"
         "Example input:\n"
+        "Ideas:\n"
         "- [09:15] woke up feeling decent, had coffee\n"
         "- [11:30] meeting with tom about the project timeline, we agreed to push it back a week\n"
         "- [14:00] feeling anxious about the deadline still\n"
         "- [20:00] went for a run, cleared my head\n\n"
+        "Mood check-ins:\n"
+        "- [09:00] Slightly Pleasant · Hopeful\n"
+        "- [14:00] Unpleasant · Stressed\n"
+        "- [20:30] Pleasant · Relieved\n\n"
         "Example output:\n"
-        "You had a mixed day — decent energy in the morning but anxiety crept in by afternoon. "
-        "Work dominated your headspace, especially the project timeline discussion with Tom. "
-        "You closed the day with a run that helped reset. "
+        "You started hopeful but stress crept in by the afternoon — the project deadline weighed on you. "
+        "Work dominated your headspace, especially the timeline discussion with Tom. "
+        "A run in the evening helped you shake it off and land in a better place. "
         "→ You and Tom agreed to push the project deadline back one week.\n\n"
-        f"Now summarize this day:\n{ideas_blob}"
+        f"Now summarize this day:\n\nIdeas:\n{ideas_blob}{mood_section}"
     )
 
 
@@ -1661,7 +1668,19 @@ def _auto_generate_summaries():
                 if not lines:
                     continue
                 ideas_blob = '\n'.join(lines)
-                prompt = _build_summary_prompt(ideas_blob)
+                cursor.execute(
+                    "SELECT mood_value, timestamp, label FROM moods WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
+                    (uid, f'{date_str}%'),
+                )
+                mood_rows = cursor.fetchall()
+                mood_lines = []
+                for m in mood_rows:
+                    time_part = (m['timestamp'] or '').split(' ')[1][:5] if ' ' in (m['timestamp'] or '') else ''
+                    level = MOOD_LABELS.get(m['mood_value'], '')
+                    descriptor = f" · {m['label']}" if m['label'] else ''
+                    mood_lines.append(f"- [{time_part}] {level}{descriptor}")
+                moods_blob = '\n'.join(mood_lines)
+                prompt = _build_summary_prompt(ideas_blob, moods_blob)
                 t = threading.Thread(
                     target=_run_summary_job,
                     args=(uid, date_str, prompt, model, len(rows)),
@@ -1724,7 +1743,20 @@ def daily_summary():
         lines.append(f"- [{time_part}] {text}")
     ideas_blob = '\n'.join(lines)
 
-    prompt = _build_summary_prompt(ideas_blob)
+    cursor.execute(
+        "SELECT mood_value, timestamp, label FROM moods WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
+        (user_id, f'{date_str}%'),
+    )
+    mood_rows = cursor.fetchall()
+    mood_lines = []
+    for m in mood_rows:
+        time_part = (m['timestamp'] or '').split(' ')[1][:5] if ' ' in (m['timestamp'] or '') else ''
+        level = MOOD_LABELS.get(m['mood_value'], '')
+        descriptor = f" · {m['label']}" if m['label'] else ''
+        mood_lines.append(f"- [{time_part}] {level}{descriptor}")
+    moods_blob = '\n'.join(mood_lines)
+
+    prompt = _build_summary_prompt(ideas_blob, moods_blob)
 
     model = os.environ.get('OLLAMA_MODEL', 'llama3.2:3b')
     conn.close()
