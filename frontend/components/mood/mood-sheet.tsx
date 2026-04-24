@@ -1,11 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronLeft, X } from "lucide-react";
 import { toast } from "sonner";
 import { haptics } from "@/lib/haptics";
 import { useMoods } from "@/lib/hooks/use-moods";
 import { MoodSlider } from "./mood-slider";
+import {
+  MOOD_DESCRIPTORS,
+  MOOD_LABELS,
+  colorForValue,
+  type MoodValue,
+} from "@/lib/mood";
 
 interface MoodSheetProps {
   open: boolean;
@@ -14,6 +20,8 @@ interface MoodSheetProps {
 
 export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   const [value, setValue] = useState(4);
+  const [step, setStep] = useState<"slider" | "descriptors">("slider");
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { logMood } = useMoods();
 
@@ -21,6 +29,8 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
     if (open) {
       document.body.style.overflow = "hidden";
       setValue(4);
+      setStep("slider");
+      setSelectedLabel(null);
     } else {
       document.body.style.overflow = "";
     }
@@ -29,12 +39,27 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
     };
   }, [open]);
 
+  // Reset selected label when mood value changes on step 1
+  useEffect(() => {
+    setSelectedLabel(null);
+  }, [value]);
+
+  const handleContinue = () => {
+    haptics.tap();
+    setStep("descriptors");
+  };
+
+  const handleBack = () => {
+    setStep("slider");
+    setSelectedLabel(null);
+  };
+
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || !selectedLabel) return;
     setSaving(true);
     haptics.success();
     try {
-      await logMood(value);
+      await logMood(value, selectedLabel);
       toast.success("Mood logged");
       onOpenChange(false);
     } catch (e) {
@@ -47,6 +72,10 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   };
 
   if (!open) return null;
+
+  const descriptors = MOOD_DESCRIPTORS[value as MoodValue];
+  const moodColor = colorForValue(value);
+  const moodLabel = MOOD_LABELS[value as MoodValue];
 
   return (
     <>
@@ -62,8 +91,10 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           backgroundColor: "var(--background)",
           maxHeight: "80dvh",
           borderTop: "1px solid var(--border)",
+          overflow: "hidden",
         }}
       >
+        {/* Drag handle */}
         <div className="flex justify-center pt-3 pb-2 flex-shrink-0">
           <div
             className="w-9 h-1 rounded-full"
@@ -71,13 +102,35 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           />
         </div>
 
+        {/* Header */}
         <div className="flex items-center justify-between px-4 pb-3 flex-shrink-0">
-          <span
-            className="text-base font-semibold"
-            style={{ color: "var(--foreground)" }}
-          >
-            How are you feeling?
-          </span>
+          {step === "descriptors" ? (
+            <button
+              onClick={handleBack}
+              aria-label="Back"
+              className="w-7 h-7 rounded-full flex items-center justify-center"
+              style={{ backgroundColor: "var(--muted)" }}
+            >
+              <ChevronLeft size={16} style={{ color: "var(--muted-foreground)" }} />
+            </button>
+          ) : (
+            <span
+              className="text-base font-semibold"
+              style={{ color: "var(--foreground)" }}
+            >
+              How are you feeling?
+            </span>
+          )}
+
+          {step === "descriptors" && (
+            <span
+              className="text-base font-semibold"
+              style={{ color: "var(--foreground)" }}
+            >
+              {moodLabel}
+            </span>
+          )}
+
           <button
             onClick={() => onOpenChange(false)}
             aria-label="Close"
@@ -88,24 +141,107 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           </button>
         </div>
 
+        {/* Sliding content area */}
         <div
-          className="overflow-y-auto flex-1 px-4 pb-6 pt-6 space-y-8"
-          style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}
+          style={{
+            display: "flex",
+            flex: 1,
+            overflow: "hidden",
+            minHeight: 0,
+          }}
         >
-          <MoodSlider value={value} onChange={setValue} />
-
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="w-full py-3.5 rounded-xl text-sm font-semibold"
+          {/* Step 1 — Slider */}
+          <div
             style={{
-              backgroundColor: saving ? "var(--muted)" : "var(--foreground)",
-              color: saving ? "var(--muted-foreground)" : "var(--background)",
-              transition: "background-color 0.15s ease",
+              minWidth: "100%",
+              transform: step === "slider" ? "translateX(0)" : "translateX(-100%)",
+              transition: "transform 250ms ease",
+              overflow: "hidden auto",
+              display: "flex",
+              flexDirection: "column",
             }}
           >
-            {saving ? "Saving…" : "Log mood"}
-          </button>
+            <div
+              className="px-4 space-y-8"
+              style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))", paddingTop: "24px" }}
+            >
+              <MoodSlider value={value} onChange={setValue} />
+
+              <button
+                onClick={handleContinue}
+                className="w-full py-3.5 rounded-xl text-sm font-semibold"
+                style={{
+                  backgroundColor: "var(--foreground)",
+                  color: "var(--background)",
+                }}
+              >
+                Continue
+              </button>
+            </div>
+          </div>
+
+          {/* Step 2 — Descriptors */}
+          <div
+            style={{
+              minWidth: "100%",
+              transform: step === "descriptors" ? "translateX(-100%)" : "translateX(0)",
+              transition: "transform 250ms ease",
+              overflow: "hidden auto",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div
+              className="px-4"
+              style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))", paddingTop: "8px" }}
+            >
+              <p
+                className="text-sm mb-5"
+                style={{ color: "var(--muted-foreground)" }}
+              >
+                What&apos;s making you feel {moodLabel.toLowerCase()}?
+              </p>
+
+              <div className="flex flex-wrap gap-2 mb-8">
+                {descriptors.map((word) => {
+                  const active = word === selectedLabel;
+                  return (
+                    <button
+                      key={word}
+                      onClick={() => setSelectedLabel(active ? null : word)}
+                      className="px-3 py-1.5 rounded-full text-sm font-medium"
+                      style={{
+                        backgroundColor: active ? moodColor : "transparent",
+                        color: active ? "#fff" : "var(--muted-foreground)",
+                        border: `1px solid ${active ? moodColor : "var(--border)"}`,
+                        transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
+                      }}
+                    >
+                      {word}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                onClick={handleSave}
+                disabled={saving || !selectedLabel}
+                className="w-full py-3.5 rounded-xl text-sm font-semibold"
+                style={{
+                  backgroundColor:
+                    saving || !selectedLabel ? "var(--muted)" : "var(--foreground)",
+                  color:
+                    saving || !selectedLabel
+                      ? "var(--muted-foreground)"
+                      : "var(--background)",
+                  transition: "background-color 0.15s ease, color 0.15s ease",
+                  cursor: selectedLabel && !saving ? "pointer" : "not-allowed",
+                }}
+              >
+                {saving ? "Saving…" : "Log mood"}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </>
