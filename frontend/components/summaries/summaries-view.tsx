@@ -21,12 +21,49 @@ import { formatDate } from "@/lib/utils/dates";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptics } from "@/lib/haptics";
 import { toast } from "sonner";
+import { useMoods } from "@/lib/hooks/use-moods";
+import type { Mood } from "@/lib/types";
+import { colorForValue } from "@/lib/mood";
 
 function getTodayKey() {
   return new Date().toLocaleDateString("en-CA");
 }
 
-function SummaryCard({ entry }: { entry: DailySummaryEntry }) {
+function descriptorCounts(moods: Mood[], date: string): { word: string; count: number; value: number }[] {
+  const counts: Record<string, { count: number; value: number }> = {};
+  for (const m of moods) {
+    if (m.timestamp.startsWith(date) && m.label) {
+      if (!counts[m.label]) counts[m.label] = { count: 0, value: m.mood_value };
+      counts[m.label].count += 1;
+    }
+  }
+  return Object.entries(counts)
+    .map(([word, { count, value }]) => ({ word, count, value }))
+    .sort((a, b) => b.count - a.count);
+}
+
+function DescriptorRow({ descriptors }: { descriptors: { word: string; count: number; value: number }[] }) {
+  if (descriptors.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-3 pt-3" style={{ borderTop: "1px solid var(--border)" }}>
+      {descriptors.map(({ word, count, value }) => (
+        <span
+          key={word}
+          className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+          style={{
+            backgroundColor: `${colorForValue(value)}18`,
+            color: colorForValue(value),
+            border: `1px solid ${colorForValue(value)}40`,
+          }}
+        >
+          {word}{count > 1 ? ` ×${count}` : ""}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SummaryCard({ entry, descriptors = [] }: { entry: DailySummaryEntry; descriptors?: { word: string; count: number; value: number }[] }) {
   return (
     <Link
       href={`/recap/${entry.date}`}
@@ -75,6 +112,7 @@ function SummaryCard({ entry }: { entry: DailySummaryEntry }) {
       >
         {entry.summary}
       </p>
+      <DescriptorRow descriptors={descriptors} />
     </Link>
   );
 }
@@ -84,6 +122,8 @@ function TodayCard() {
   const { data, mutate, isLoading } = useSWR(["daily-summary", today], () =>
     fetchDailySummary(today),
   );
+  const { data: moodData } = useMoods(1);
+  const todayDescriptors = descriptorCounts(moodData?.moods ?? [], today);
   // Module-level lock keyed by date — survives component re-mounts so tab
   // switches can't let the user fire a second concurrent request.
   const generating = useSyncExternalStore(
@@ -171,6 +211,7 @@ function TodayCard() {
             idea_count: data.idea_count ?? 0,
             created_at: data.created_at ?? "",
           }}
+          descriptors={todayDescriptors}
         />
       )}
     </div>
@@ -182,6 +223,8 @@ export function SummariesView() {
   const summaries = data?.summaries ?? [];
   const today = getTodayKey();
   const pastSummaries = summaries.filter((s) => s.date !== today);
+  const { data: moodData } = useMoods(30);
+  const allMoods = moodData?.moods ?? [];
 
   return (
     <div className="space-y-3 pt-2 pb-4">
@@ -202,7 +245,7 @@ export function SummariesView() {
       )}
 
       {pastSummaries.map((s) => (
-        <SummaryCard key={s.date} entry={s} />
+        <SummaryCard key={s.date} entry={s} descriptors={descriptorCounts(allMoods, s.date)} />
       ))}
     </div>
   );
