@@ -296,11 +296,11 @@ export async function fetchFeedIdea(ideaId: number) {
   return handleResponse<import("./types").FeedIdeaDetail>(res);
 }
 
-export async function logMood(mood_value: number) {
+export async function logMood(mood_value: number, label: string) {
   const res = await fetch(`${API_BASE}/moods`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mood_value }),
+    body: JSON.stringify({ mood_value, label }),
   });
   return handleResponse<import("./types").Mood>(res);
 }

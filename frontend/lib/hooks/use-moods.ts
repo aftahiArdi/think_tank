@@ -12,8 +12,8 @@ export function useMoods(days: number = 30) {
     () => fetchMoods(days),
   );
 
-  async function logMood(value: number) {
-    const mood = await logMoodApi(value);
+  async function logMood(value: number, label: string) {
+    const mood = await logMoodApi(value, label);
     await mutate();
     return mood;
   }
