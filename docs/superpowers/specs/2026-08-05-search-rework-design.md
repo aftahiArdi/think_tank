@@ -141,8 +141,10 @@ The 549 existing embeddings are discarded — model and dimensionality are
 unknown, and mixing dimensionalities silently corrupts cosine results. The
 migration nulls the column before backfill.
 
-Vectors are held in a module-level numpy matrix plus a parallel id list, loaded
-once on first search and appended in place as new ideas embed. Safe because
+Vectors are held in a module-level numpy matrix plus parallel id and user_id
+lists, loaded lazily on first search. After any embedding write the cache is
+invalidated rather than appended to, so it cannot drift out of sync with the
+database; the next search pays a ~50ms reload. Safe as module state because
 gunicorn runs a single worker. `numpy` is added to `requirements.txt` — the only
 new dependency.
 
