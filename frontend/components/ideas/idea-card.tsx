@@ -204,6 +204,24 @@ export const IdeaCard = memo(function IdeaCard({
         </div>
       )}
 
+      {/* Optional-chained because the localStorage feed cache can still hold
+          idea objects written before tags existed. */}
+      {idea.tags?.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-2">
+          {idea.tags.map((tag) => (
+            <span
+              key={tag.id}
+              className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+              // `22` is an alpha suffix on the hex colour — a ~13% tint that
+              // stays quiet in both light and dark themes.
+              style={{ backgroundColor: `${tag.color}22`, color: tag.color }}
+            >
+              {tag.name}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <LocationPill

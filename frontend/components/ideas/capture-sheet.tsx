@@ -5,6 +5,9 @@ import { mutate as globalMutate } from "swr";
 import { useUpload } from "@/lib/hooks/use-upload";
 import { useLocation } from "@/lib/hooks/use-location";
 import { createIdea, transcribeAudio } from "@/lib/api";
+import { TagChips } from "@/components/tags/tag-chips";
+import { useTags } from "@/lib/hooks/use-tags";
+import type { Tag } from "@/lib/types";
 import { Camera, Pencil, Video, X, Mic, Square, Play, Pause } from "lucide-react";
 import { toast } from "sonner";
 import { haptics } from "@/lib/haptics";
@@ -20,6 +23,7 @@ interface CaptureSheetProps {
     content: string,
     categoryId?: number,
     location?: { latitude: number; longitude: number } | null,
+    tags?: Tag[],
   ) => void;
   /** When the sheet opens with this true, immediately kick off a voice recording.
    * Used by the "New Voice Memo" PWA home-screen shortcut so the user can tap
@@ -64,6 +68,11 @@ export function CaptureSheet({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [audioPreview, setAudioPreview] = useState<AudioPreview | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
+  const [tagIds, setTagIds] = useState<number[]>([]);
+
+  // Resolved to full Tag objects so the optimistic feed card can render its
+  // pills without waiting on a refetch.
+  const { tags: allTags } = useTags();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -262,6 +271,8 @@ export function CaptureSheet({
     const capturedContent = content;
     const capturedFiles = allMediaFiles;
     const capturedSketch = sketchBlob;
+    const capturedTagIds = tagIds;
+    const capturedTags = allTags.filter((t) => capturedTagIds.includes(t.id));
     const fix = getLatestLocation();
     const location = fix
       ? { latitude: fix.latitude, longitude: fix.longitude }
@@ -270,17 +281,24 @@ export function CaptureSheet({
     // Text-only: close instantly via optimistic update
     if (capturedFiles.length === 0 && !capturedSketch) {
       setContent("");
+      setTagIds([]);
       onOpenChange(false);
-      onAdd?.(capturedContent, undefined, location);
+      onAdd?.(capturedContent, undefined, location, capturedTags);
       return;
     }
 
     setSaving(true);
     try {
-      const result = await createIdea(capturedContent, undefined, location);
+      const result = await createIdea(
+        capturedContent,
+        undefined,
+        location,
+        capturedTagIds,
+      );
       const ideaId = result.id;
 
       setContent("");
+      setTagIds([]);
       files.forEach((f) => URL.revokeObjectURL(f.url));
       setFiles([]);
       setAudioPreview(null);
@@ -483,6 +501,10 @@ export function CaptureSheet({
               <span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Recording…</span>
             </div>
           )}
+
+          {/* Tags — renders nothing until the user has created some, so an
+              empty tag list costs zero height in the capture path. */}
+          <TagChips mode="select" value={tagIds} onChange={setTagIds} />
 
           {/* Media buttons */}
           <div className="flex gap-2">

@@ -4,7 +4,8 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin } from "lucide-react";
-import { fetchIdea, deleteIdea, starIdea, shareIdea, unshareIdea } from "@/lib/api";
+import { fetchIdea, deleteIdea, starIdea, shareIdea, unshareIdea, setIdeaTags } from "@/lib/api";
+import { TagChips } from "@/components/tags/tag-chips";
 import { ShareConfirmSheet } from "@/components/feed/share-confirm-sheet";
 import { getCurrentUsername } from "@/lib/biometric";
 import { mutate as globalMutate } from "swr";
@@ -67,6 +68,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
   const [starring, setStarring] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [isSharedOverride, setIsSharedOverride] = useState<boolean | null>(null);
+  const [tagOverride, setTagOverride] = useState<number[] | null>(null);
   const currentUsername = getCurrentUsername();
 
   // Read the feed cache NON-reactively as a hint — no subscription, no refetch of the full list.
@@ -86,6 +88,10 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
 
   // Derive isShared: use optimistic override when set, else fall back to idea data (no extra render needed)
   const isShared = isSharedOverride ?? idea?.is_shared ?? null;
+
+  // Same override pattern for tags — the chip row fills on tap, before the PUT
+  // resolves. Cleared back to null on failure so the server's set wins.
+  const currentTagIds = tagOverride ?? (idea?.tags ?? []).map((t) => t.id);
 
   const handleStar = async () => {
     if (!idea || starring) return;
@@ -272,6 +278,26 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               </button>
             </div>
           )}
+
+          {/* Tags */}
+          <TagChips
+            mode="select"
+            value={currentTagIds}
+            onChange={(ids) => {
+              // Optimistic: the chip fills on tap. On failure the override is
+              // dropped so the row falls back to the server's last known set.
+              setTagOverride(ids);
+              setIdeaTags(ideaId, ids)
+                .then(() => {
+                  globalMutate(`idea-${ideaId}`);
+                  globalMutate("ideas");
+                })
+                .catch(() => {
+                  setTagOverride(null);
+                  toast.error("Could not save tags.");
+                });
+            }}
+          />
 
           {/* Link preview */}
           {idea.content && (

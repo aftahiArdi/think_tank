@@ -105,9 +105,9 @@ export function HomeClient() {
 
   // A new idea is stamped today, so it would be invisible inside a past range.
   // Drop back to the normal feed so the capture is actually seen.
-  const handleAdd: typeof addIdea = (content, categoryId, location) => {
+  const handleAdd: typeof addIdea = (content, categoryId, location, tags) => {
     setRange(null);
-    return addIdea(content, categoryId, location);
+    return addIdea(content, categoryId, location, tags);
   };
 
   const handleStarFromStarredTab = async (id: number, starred: boolean) => {
