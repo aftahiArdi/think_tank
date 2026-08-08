@@ -8,8 +8,10 @@ import { Flashback } from "./flashback";
 import { formatDate } from "@/lib/utils/dates";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptics } from "@/lib/haptics";
+import type { DateRange } from "@/lib/api";
+import { formatRange } from "@/lib/utils/date-range";
 
-type ViewMode = "today" | "all";
+type ViewMode = "today" | "all" | "range";
 type MediaFilter = "all" | "text" | "image" | "sketch" | "video" | "audio";
 
 interface IdeaFeedProps {
@@ -19,6 +21,10 @@ interface IdeaFeedProps {
   onStar?: (id: number, starred: boolean) => void;
   onLoadMore?: () => Promise<unknown> | void;
   hasMore?: boolean;
+  /** Applied date range, or null when the feed isn't filtered. */
+  range?: DateRange | null;
+  onRangePickerOpen?: () => void;
+  onRangeClear?: () => void;
 }
 
 const MEDIA_FILTERS: { key: MediaFilter; label: string; icon: string }[] = [
@@ -42,9 +48,31 @@ function getTodayKey() {
   return new Date().toLocaleDateString("en-CA");
 }
 
-export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasMore: serverHasMore }: IdeaFeedProps) {
+export function IdeaFeed({
+  ideas,
+  isLoading,
+  onRefresh,
+  onStar,
+  onLoadMore,
+  hasMore: serverHasMore,
+  range = null,
+  onRangePickerOpen,
+  onRangeClear,
+}: IdeaFeedProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("today");
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
+
+  // The applied range is the source of truth for which segment is lit: applying
+  // one switches the feed into range mode, clearing it drops back to Today.
+  useEffect(() => {
+    setViewMode(range ? "range" : "today");
+  }, [range]);
+
+  // Today / All are mutually exclusive with a range — picking either clears it.
+  const selectMode = (mode: "today" | "all") => {
+    setViewMode(mode);
+    if (range) onRangeClear?.();
+  };
 
   // Progressive rendering — cap how many cards are in the DOM at once.
   // Without this, users with long histories mount 800+ cards on every feed load,
@@ -175,6 +203,8 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
   const todayKey = getTodayKey();
 
   const filteredIdeas = useMemo(() => {
+    // In range mode the server already returned exactly the window, so only the
+    // media filter applies on top.
     let base = viewMode === "today"
       ? ideas.filter((i) => i.timestamp.startsWith(todayKey))
       : ideas;
@@ -188,7 +218,7 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
   // with a fresh page — otherwise they'd get a stale count against a different list.
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE);
-  }, [viewMode, mediaFilter]);
+  }, [viewMode, mediaFilter, range?.from, range?.to]);
 
   const visibleIdeas = useMemo(
     () => filteredIdeas.slice(0, visibleCount),
@@ -240,9 +270,12 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
     [ideas, todayKey]
   );
 
-  const emptyMessage = viewMode === "today"
-    ? "No ideas today yet. Tap + to capture one!"
-    : "No ideas yet. Tap + to add one!";
+  const emptyMessage =
+    viewMode === "today"
+      ? "No ideas today yet. Tap + to capture one!"
+      : viewMode === "range" && range
+        ? `No ideas in ${formatRange(range)}.`
+        : "No ideas yet. Tap + to add one!";
 
   // Skeleton renders inside the same ref'd root so the pull-to-refresh native
   // listener (attached in useEffect on mount) always has an element to bind to.
@@ -292,7 +325,7 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
         style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
       >
         <button
-          onClick={() => setViewMode("today")}
+          onClick={() => selectMode("today")}
           className="flex-1 py-2 rounded-lg text-xs font-semibold"
           style={{
             backgroundColor: viewMode === "today" ? "var(--foreground)" : "transparent",
@@ -302,7 +335,7 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
           Today{todayCount > 0 && <span className="ml-1 opacity-50">{todayCount}</span>}
         </button>
         <button
-          onClick={() => setViewMode("all")}
+          onClick={() => selectMode("all")}
           className="flex-1 py-2 rounded-lg text-xs font-semibold"
           style={{
             backgroundColor: viewMode === "all" ? "var(--foreground)" : "transparent",
@@ -310,6 +343,23 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
           }}
         >
           All
+        </button>
+        {/* Range segment — collapses to just the icon when no range is applied so
+            Today/All keep their width; expands to show the span once one is. */}
+        <button
+          onClick={() => {
+            haptics.tap();
+            onRangePickerOpen?.();
+          }}
+          aria-label="Pick a date range"
+          className="py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap"
+          style={{
+            flex: range ? "1 1 0%" : "0 0 auto",
+            backgroundColor: viewMode === "range" ? "var(--foreground)" : "transparent",
+            color: viewMode === "range" ? "var(--background)" : "var(--muted-foreground)",
+          }}
+        >
+          {range ? `📅 ${formatRange(range)}` : "📅"}
         </button>
       </div>
 
@@ -342,7 +392,7 @@ export function IdeaFeed({ ideas, isLoading, onRefresh, onStar, onLoadMore, hasM
         <div className="space-y-1">
           {grouped.map((group, gi) => (
             <div key={group.date}>
-              {viewMode === "all" && (
+              {viewMode !== "today" && (
                 <div
                   className={`flex items-center gap-3 ${gi > 0 ? "mt-6" : "mt-1"} mb-3`}
                 >

@@ -11,6 +11,8 @@ import { CaptureSheet } from "@/components/ideas/capture-sheet";
 import { MoodSheet } from "@/components/mood/mood-sheet";
 import { SketchPad } from "@/components/sketch/sketch-pad";
 import { SearchBar } from "@/components/search/search-bar";
+import { TagChips } from "@/components/tags/tag-chips";
+import { TagManager } from "@/components/tags/tag-manager";
 import { SearchResults } from "@/components/search/search-results";
 import { ThemeSelector } from "@/components/theme/theme-selector";
 import { StatsView } from "@/components/stats/stats-view";
@@ -22,6 +24,9 @@ import { useStarredFeedPosts } from "@/lib/hooks/use-feed";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BiometricToggle } from "@/components/auth/biometric-toggle";
 import { useIdeas } from "@/lib/hooks/use-ideas";
+import { useIdeasRange } from "@/lib/hooks/use-ideas-range";
+import { DateRangeSheet } from "@/components/ideas/date-range-sheet";
+import type { DateRange } from "@/lib/api";
 import { useSearch } from "@/lib/hooks/use-search";
 import { getCurrentUsername } from "@/lib/biometric";
 import { fetchProfile, uploadAvatar } from "@/lib/api";
@@ -63,8 +68,24 @@ export function HomeClient() {
 
   const username = getCurrentUsername() ?? "";
 
-  const { ideas, isLoading, mutate, addIdea, removeIdea, patchIdea, starIdea, loadMore, hasMore } = useIdeas();
-  const search = useSearch(ideas);
+  const { ideas, total, isLoading, mutate, addIdea, removeIdea, patchIdea, starIdea, loadMore, hasMore } = useIdeas();
+
+  // Date-range view. `range` is null in the normal Today/All feed; when set, the
+  // feed reads from its own server-filtered hook instead of the main one.
+  const [range, setRange] = useState<DateRange | null>(null);
+  const [rangeSheetOpen, setRangeSheetOpen] = useState(false);
+  const rangeFeed = useIdeasRange(range);
+
+  const feedIdeas = range ? rangeFeed.ideas : ideas;
+  const feedLoading = range ? rangeFeed.isLoading : isLoading;
+  const feedRefresh = range ? rangeFeed.mutate : mutate;
+  const feedStar = range ? rangeFeed.starIdea : starIdea;
+  const feedLoadMore = range ? rangeFeed.loadMore : loadMore;
+  const feedHasMore = range ? rangeFeed.hasMore : hasMore;
+
+  // Search always works against the unfiltered feed — narrowing the date window
+  // shouldn't silently narrow search results too.
+  const search = useSearch();
   const { posts: starredFeedPosts, unstarPost } = useStarredFeedPosts();
 
   // Starred ideas come from their own endpoint so the tab covers the user's full
@@ -81,6 +102,13 @@ export function HomeClient() {
       ? b.timestamp.localeCompare(a.timestamp)
       : a.timestamp.localeCompare(b.timestamp),
   );
+
+  // A new idea is stamped today, so it would be invisible inside a past range.
+  // Drop back to the normal feed so the capture is actually seen.
+  const handleAdd: typeof addIdea = (content, categoryId, location) => {
+    setRange(null);
+    return addIdea(content, categoryId, location);
+  };
 
   const handleStarFromStarredTab = async (id: number, starred: boolean) => {
     // Optimistically drop the idea from the starred list on unstar, then fall
@@ -123,18 +151,21 @@ export function HomeClient() {
         onSettingsClick={() => setSettingsOpen(true)}
         onStatsClick={() => setStatsOpen(true)}
         onMoodClick={() => setMoodOpen(true)}
-        ideaCount={ideas.length}
+        ideaCount={total}
       />
 
       <main className="px-4 pt-2 max-w-lg mx-auto">
         {activeTab === "ideas" && (
           <IdeaFeed
-            ideas={ideas}
-            isLoading={isLoading}
-            onRefresh={() => mutate()}
-            onStar={starIdea}
-            onLoadMore={loadMore}
-            hasMore={hasMore}
+            ideas={feedIdeas}
+            isLoading={feedLoading}
+            onRefresh={() => feedRefresh()}
+            onStar={feedStar}
+            onLoadMore={feedLoadMore}
+            hasMore={feedHasMore}
+            range={range}
+            onRangePickerOpen={() => setRangeSheetOpen(true)}
+            onRangeClear={() => setRange(null)}
           />
         )}
 
@@ -143,15 +174,14 @@ export function HomeClient() {
             <SearchBar
               query={search.query}
               onQueryChange={search.setQuery}
-              onDeepSearch={search.triggerDeepSearch}
-              isSearchingDeep={search.isSearchingDeep}
+              onClear={search.clear}
             />
             <SearchResults
-              mode={search.mode}
-              fuzzyResults={search.fuzzyResults}
-              semanticResults={search.semanticResults}
-              isSearchingDeep={search.isSearchingDeep}
               query={search.query}
+              matches={search.matches}
+              related={search.related}
+              isSearching={search.isSearching}
+              isLoadingRelated={search.isLoadingRelated}
             />
           </>
         )}
@@ -234,13 +264,21 @@ export function HomeClient() {
 
       <MoodSheet open={moodOpen} onOpenChange={setMoodOpen} />
 
+      <DateRangeSheet
+        open={rangeSheetOpen}
+        onOpenChange={setRangeSheetOpen}
+        range={range}
+        onApply={setRange}
+        onClear={() => setRange(null)}
+      />
+
       <CaptureSheet
         open={captureOpen}
         onOpenChange={(v) => {
           setCaptureOpen(v);
           if (!v) setAutoRecord(false);
         }}
-        onAdd={addIdea}
+        onAdd={handleAdd}
         onSketchOpen={() => {
           setCaptureOpen(false);
           setSketchOpen(true);
@@ -319,6 +357,9 @@ export function HomeClient() {
               </p>
               <ThemeSelector />
             </div>
+
+            {/* Tags */}
+            <TagManager />
           </div>
         </DialogContent>
       </Dialog>

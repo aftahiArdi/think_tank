@@ -17,17 +17,53 @@ interface IdeaCardProps {
   idea: Idea;
   onClick?: () => void;
   onStar?: (starred: boolean) => void;
+  highlight?: string[];
 }
 
 const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
 
-function linkify(text: string) {
+// Referentially stable so IdeaCard's useMemo doesn't re-run every render when no
+// highlight terms are passed.
+const EMPTY_HIGHLIGHT: string[] = [];
+
+function escapeRegExp(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Wrap occurrences of any search term in a <mark>. Applied only to the plain-text
+// segments linkify produces, so anchors are never split mid-href.
+function highlightText(text: string, terms: string[], keyPrefix: string) {
+  if (terms.length === 0) return [text];
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+  // String.split with a capturing group puts the matched delimiters at the odd
+  // indices, so no second regex test is needed to identify them.
+  return text.split(pattern).map((chunk, i) =>
+    i % 2 === 1 ? (
+      <mark
+        key={`${keyPrefix}-${i}`}
+        style={{
+          backgroundColor: "var(--primary, #6366f1)33",
+          color: "inherit",
+          borderRadius: "2px",
+        }}
+      >
+        {chunk}
+      </mark>
+    ) : (
+      chunk
+    )
+  );
+}
+
+function linkify(text: string, terms: string[] = EMPTY_HIGHLIGHT) {
   const parts: React.ReactNode[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
   URL_REGEX.lastIndex = 0;
   while ((match = URL_REGEX.exec(text)) !== null) {
-    if (match.index > last) parts.push(text.slice(last, match.index));
+    if (match.index > last) {
+      parts.push(...highlightText(text.slice(last, match.index), terms, `h${last}`));
+    }
     parts.push(
       <a
         key={match.index}
@@ -43,7 +79,9 @@ function linkify(text: string) {
     );
     last = match.index + match[0].length;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < text.length) {
+    parts.push(...highlightText(text.slice(last), terms, `h${last}`));
+  }
   return parts;
 }
 
@@ -85,9 +123,17 @@ function InlineVideo({ src }: { src: string }) {
   );
 }
 
-export const IdeaCard = memo(function IdeaCard({ idea, onClick, onStar }: IdeaCardProps) {
+export const IdeaCard = memo(function IdeaCard({
+  idea,
+  onClick,
+  onStar,
+  highlight = EMPTY_HIGHLIGHT,
+}: IdeaCardProps) {
   const router = useRouter();
-  const linkedContent = useMemo(() => linkify(idea.content), [idea.content]);
+  const linkedContent = useMemo(
+    () => linkify(idea.content, highlight),
+    [idea.content, highlight]
+  );
 
   const cardBody = (
     <div className="relative w-full text-left px-3.5 py-3">

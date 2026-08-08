@@ -1,35 +1,56 @@
 "use client";
 
+import { useMemo } from "react";
 import type { Idea, SearchResult } from "@/lib/types";
 import { IdeaCard } from "@/components/ideas/idea-card";
-import { CategoryBadge } from "@/components/categories/category-badge";
-import { formatTime } from "@/lib/utils/dates";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface SearchResultsProps {
-  mode: "fuzzy" | "semantic";
-  fuzzyResults: Idea[];
-  semanticResults: SearchResult[];
-  isSearchingDeep: boolean;
   query: string;
+  matches: Idea[];
+  related: SearchResult[];
+  isSearching: boolean;
+  isLoadingRelated: boolean;
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <p
+      className="text-[11px] uppercase tracking-wider mb-2"
+      style={{ color: "var(--muted-foreground)" }}
+    >
+      {children}
+    </p>
+  );
 }
 
 export function SearchResults({
-  mode,
-  fuzzyResults,
-  semanticResults,
-  isSearchingDeep,
   query,
+  matches,
+  related,
+  isSearching,
+  isLoadingRelated,
 }: SearchResultsProps) {
+  // Mirrors the backend's _fts_query tokenizer so what gets highlighted is what
+  // actually got searched.
+  const terms = useMemo(
+    () =>
+      query
+        .split(/\s+/)
+        .map((t) => t.replace(/[^\p{L}\p{N}_]/gu, ""))
+        .filter(Boolean),
+    [query]
+  );
+
   if (!query.trim()) {
     return (
       <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
-        Search your ideas — type to search instantly, press Enter for deep semantic search
+        Search your ideas
       </div>
     );
   }
 
-  if (isSearchingDeep) {
+  if (isSearching && matches.length === 0) {
     return (
       <div className="space-y-3">
         {Array.from({ length: 5 }).map((_, i) => (
@@ -39,62 +60,40 @@ export function SearchResults({
     );
   }
 
-  if (mode === "semantic" && semanticResults.length > 0) {
-    return (
-      <div className="space-y-2">
-        <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: "var(--muted-foreground)" }}>
-          Semantic results
-        </p>
-        {semanticResults.map((result) => (
-          <div
-            key={result.id}
-            className="p-3.5 rounded-xl"
-            style={{
-              backgroundColor: "var(--card)",
-              border: "1px solid var(--border)",
-            }}
-          >
-            <p className="text-sm mb-2" style={{ color: "var(--foreground)" }}>
-              {result.content}
-            </p>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                {result.category && (
-                  <CategoryBadge name={result.category.name} color={result.category.color} />
-                )}
-                <span
-                  className="text-[10px] font-medium px-2 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: "var(--muted)",
-                    color: "var(--foreground)",
-                  }}
-                >
-                  {Math.round(result.similarity * 100)}% match
-                </span>
-              </div>
-              <span className="text-xs" style={{ color: "var(--muted-foreground)" }}>
-                {formatTime(result.timestamp)}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  const nothingAnywhere =
+    matches.length === 0 && related.length === 0 && !isLoadingRelated;
 
-  if (fuzzyResults.length > 0) {
+  if (nothingAnywhere) {
     return (
-      <div className="space-y-2">
-        {fuzzyResults.map((idea) => (
-          <IdeaCard key={idea.id} idea={idea} />
-        ))}
+      <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
+        No ideas found.
       </div>
     );
   }
 
   return (
-    <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
-      No results found. Try a different search or press Enter for deep search.
+    <div className="space-y-6">
+      {matches.length > 0 && (
+        <div className="space-y-2">
+          <SectionLabel>Matches · {matches.length}</SectionLabel>
+          {matches.map((idea) => (
+            <IdeaCard key={idea.id} idea={idea} highlight={terms} />
+          ))}
+        </div>
+      )}
+
+      {/* Rendered in its own section so semantic latency never shifts the
+          matches above it. */}
+      {(isLoadingRelated || related.length > 0) && (
+        <div className="space-y-2">
+          <SectionLabel>Related · by meaning</SectionLabel>
+          {isLoadingRelated && related.length === 0 ? (
+            <Skeleton className="h-20 w-full rounded-xl" />
+          ) : (
+            related.map((idea) => <IdeaCard key={idea.id} idea={idea} />)
+          )}
+        </div>
+      )}
     </div>
   );
 }

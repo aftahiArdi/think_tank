@@ -1,15 +1,14 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 
 interface SearchBarProps {
   query: string;
   onQueryChange: (q: string) => void;
-  onDeepSearch: () => void;
-  isSearchingDeep: boolean;
+  onClear: () => void;
 }
 
-export function SearchBar({ query, onQueryChange, onDeepSearch, isSearchingDeep }: SearchBarProps) {
+export function SearchBar({ query, onQueryChange, onClear }: SearchBarProps) {
   return (
     <div className="relative mb-4">
       <div
@@ -25,23 +24,20 @@ export function SearchBar({ query, onQueryChange, onDeepSearch, isSearchingDeep 
           placeholder="Search ideas..."
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") onDeepSearch();
-          }}
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
           className="flex-1 bg-transparent outline-none text-sm"
           style={{ color: "var(--foreground)" }}
         />
-        {query.trim() && (
+        {query.length > 0 && (
           <button
-            onClick={onDeepSearch}
-            disabled={isSearchingDeep}
-            className="text-xs font-medium px-2.5 py-1 rounded-md"
-            style={{
-              backgroundColor: "var(--muted)",
-              color: "var(--foreground)",
-            }}
+            onClick={onClear}
+            aria-label="Clear search"
+            className="p-1 -mr-1 rounded-md"
+            style={{ color: "var(--muted-foreground)" }}
           >
-            {isSearchingDeep ? "..." : "Deep"}
+            <X size={16} />
           </button>
         )}
       </div>
