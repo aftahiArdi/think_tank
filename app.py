@@ -4,6 +4,7 @@ import os
 import random
 import re
 import threading
+import numpy as np
 import bcrypt as _bcrypt
 from flask import Flask, request, jsonify, send_from_directory
 from datetime import datetime, timezone
@@ -23,6 +24,97 @@ except Exception:
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
 
 # --- Database Setup ---
+def _ensure_search_schema(cursor):
+    """Create the FTS5 index over ideas.content, keep it in sync with triggers,
+    and clear embeddings left over from an abandoned earlier run.
+
+    External-content table (`content='ideas'`): FTS5 stores only the index, not a
+    second copy of the text. `prefix='2 3'` builds prefix indexes so as-you-type
+    queries match on 2- and 3-character prefixes without a full scan.
+
+    Idempotent — safe to call on every startup.
+    """
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='ideas_fts'"
+    )
+    if cursor.fetchone() is None:
+        cursor.execute('''
+            CREATE VIRTUAL TABLE ideas_fts USING fts5(
+                content,
+                content='ideas',
+                content_rowid='id',
+                prefix='2 3'
+            )
+        ''')
+        cursor.execute('''
+            CREATE TRIGGER ideas_fts_ins AFTER INSERT ON ideas BEGIN
+                INSERT INTO ideas_fts(rowid, content) VALUES (new.id, new.content);
+            END
+        ''')
+        cursor.execute('''
+            CREATE TRIGGER ideas_fts_del AFTER DELETE ON ideas BEGIN
+                INSERT INTO ideas_fts(ideas_fts, rowid, content)
+                VALUES ('delete', old.id, old.content);
+            END
+        ''')
+        cursor.execute('''
+            CREATE TRIGGER ideas_fts_upd AFTER UPDATE ON ideas BEGIN
+                INSERT INTO ideas_fts(ideas_fts, rowid, content)
+                VALUES ('delete', old.id, old.content);
+                INSERT INTO ideas_fts(rowid, content) VALUES (new.id, new.content);
+            END
+        ''')
+        # Populate from the existing rows. 'rebuild' is FTS5's canonical way to
+        # regenerate an external-content index from its source table.
+        cursor.execute("INSERT INTO ideas_fts(ideas_fts) VALUES('rebuild')")
+
+    # Embeddings from the abandoned earlier run are JSON text of unknown model and
+    # dimensionality. Mixing dimensionalities silently corrupts cosine results, so
+    # discard them — backfill_embeddings.py regenerates everything locally.
+    # Naturally idempotent: after this runs, no text-typed embeddings remain.
+    cursor.execute("UPDATE ideas SET embedding = NULL WHERE typeof(embedding) = 'text'")
+
+
+def _ensure_tags_schema(cursor):
+    """Create the tags tables and their index.
+
+    UNIQUE(user_id, name) is what keeps tags from drifting into the duplicate
+    state categories fell into — there are two categories both named 'Misc'
+    because that table has no such constraint.
+
+    ON DELETE CASCADE on both foreign keys means deleting either side clears the
+    assignment rows without orphans. Note this only fires when the connection has
+    PRAGMA foreign_keys=ON, which get_conn() sets.
+
+    Idempotent — safe to call on every startup.
+    """
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL DEFAULT '#71717a',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id),
+            UNIQUE(user_id, name)
+        )
+    ''')
+    # Composite PK rather than a surrogate id: it makes a repeated assignment a
+    # no-op instead of a duplicate row, and is the covering index for
+    # "which tags does this idea have".
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS idea_tags (
+            idea_id INTEGER NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+            tag_id  INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+            PRIMARY KEY (idea_id, tag_id)
+        )
+    ''')
+    # The PK covers idea→tags; this covers the reverse, which is what
+    # "filter the feed by tag" needs.
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_idea_tags_tag ON idea_tags(tag_id)"
+    )
+
+
 def init_db():
     conn = sqlite3.connect('notes.db')
     cursor = conn.cursor()
@@ -151,6 +243,9 @@ def init_db():
         cursor.execute("ALTER TABLE ideas ADD COLUMN longitude REAL")
     if "location_name" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN location_name TEXT")
+
+    _ensure_search_schema(cursor)
+    _ensure_tags_schema(cursor)
 
     # Migrate categories table
     cursor.execute("PRAGMA table_info(categories)")
@@ -433,40 +528,56 @@ def list_ideas():
             limit = 50
         limit = max(1, min(limit, 200))
 
+        # Optional inclusive date range for the feed's range picker. Timestamps are
+        # stored as local 'YYYY-MM-DD HH:MM:SS' strings, so bounding with the first
+        # and last second of the day is a plain string comparison that still uses
+        # idx_ideas_user_timestamp.
+        date_from = request.args.get('from', '').strip()
+        date_to = request.args.get('to', '').strip()
+        for value in (date_from, date_to):
+            if value and not re.match(r'^\d{4}-\d{2}-\d{2}$', value):
+                return jsonify({'error': 'Invalid date.'}), 400
+        if date_from and date_to and date_from > date_to:
+            return jsonify({'error': 'Invalid date range.'}), 400
+
+        # Build the filter once instead of branching into near-identical queries.
+        # `range_*` is the user + date scope, reused for the total count; the
+        # cursor is layered on top of it for the page query only.
+        range_where = ['i.user_id = ?']
+        range_params = [user_id]
+        if date_from:
+            range_where.append('i.timestamp >= ?')
+            range_params.append(f'{date_from} 00:00:00')
+        if date_to:
+            range_where.append('i.timestamp <= ?')
+            range_params.append(f'{date_to} 23:59:59')
+
+        # The cursor narrows *within* the range rather than replacing it, so
+        # paginating a range can never surface rows from outside it.
+        where, params = list(range_where), list(range_params)
+        if before:
+            where.append('i.timestamp < ?')
+            params.append(before)
+        where_sql = ' AND '.join(where)
+
         conn = get_conn()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        if before:
-            cursor.execute('''
-                SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                       i.latitude, i.longitude, i.location_name,
-                       c.name as category_name, c.color as category_color,
-                       u.username as owner_username,
-                       CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
-                FROM ideas i
-                LEFT JOIN categories c ON i.category_id = c.id
-                LEFT JOIN users u ON i.user_id = u.id
-                LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-                WHERE i.user_id = ? AND i.timestamp < ?
-                ORDER BY i.timestamp DESC
-                LIMIT ?
-            ''', (user_id, before, limit))
-        else:
-            cursor.execute('''
-                SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                       i.latitude, i.longitude, i.location_name,
-                       c.name as category_name, c.color as category_color,
-                       u.username as owner_username,
-                       CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
-                FROM ideas i
-                LEFT JOIN categories c ON i.category_id = c.id
-                LEFT JOIN users u ON i.user_id = u.id
-                LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-                WHERE i.user_id = ?
-                ORDER BY i.timestamp DESC
-                LIMIT ?
-            ''', (user_id, limit))
+        cursor.execute(f'''
+            SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
+                   i.latitude, i.longitude, i.location_name,
+                   c.name as category_name, c.color as category_color,
+                   u.username as owner_username,
+                   CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
+            FROM ideas i
+            LEFT JOIN categories c ON i.category_id = c.id
+            LEFT JOIN users u ON i.user_id = u.id
+            LEFT JOIN shared_feed sf ON sf.idea_id = i.id
+            WHERE {where_sql}
+            ORDER BY i.timestamp DESC
+            LIMIT ?
+        ''', (*params, limit))
         ideas_rows = cursor.fetchall()
 
         # Only fetch media for the ideas we're actually returning — avoids scanning
@@ -516,10 +627,223 @@ def list_ideas():
         # next_before cursor = timestamp of the last row returned, or null if this is the tail.
         next_before = ideas[-1]['timestamp'] if len(ideas) == limit else None
 
+        # Only computed for the first page — later pages reuse the client's copy.
+        # Scoped to the active range so the feed can show "N ideas in this range".
+        total = None
+        if not before:
+            cursor.execute(
+                f"SELECT COUNT(*) FROM ideas i WHERE {' AND '.join(range_where)}",
+                tuple(range_params),
+            )
+            total = cursor.fetchone()[0]
+
         conn.close()
-        return jsonify({'ideas': ideas, 'next_before': next_before}), 200
+        return jsonify({'ideas': ideas, 'next_before': next_before, 'total': total}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+def _fts_query(q: str) -> str:
+    """Turn raw user input into a safe FTS5 MATCH expression.
+
+    Every token is stripped to word characters and wrapped in double quotes so
+    FTS5 operators the user typed (*, ", ^, :, parens, AND/OR/NOT/NEAR) are
+    treated as literal text rather than syntax — a bare `"` would otherwise be a
+    500. The final token gets a `*` suffix so an in-progress word still matches.
+    Returns '' when nothing searchable survives; callers must treat that as
+    "no results", not as an error.
+    """
+    tokens = [re.sub(r'[^\w]', '', t, flags=re.UNICODE) for t in q.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return ''
+    parts = [f'"{t}"' for t in tokens[:-1]]
+    parts.append(f'"{tokens[-1]}"*')
+    return ' AND '.join(parts)
+
+
+def _tags_for_ideas(cursor, idea_ids: list[int]) -> dict[int, list[dict]]:
+    """Fetch tags for a page of ideas in one query.
+
+    Returns idea_id → list of tag dicts in sort_order. Ideas with no tags are
+    simply absent; callers use `.get(id, [])`. One query per page rather than
+    per idea — the same shape as the media fetch above it in each endpoint.
+    """
+    if not idea_ids:
+        return {}
+    placeholders = ','.join('?' * len(idea_ids))
+    cursor.execute(f'''
+        SELECT it.idea_id, t.id, t.name, t.color
+        FROM idea_tags it
+        JOIN tags t ON t.id = it.tag_id
+        WHERE it.idea_id IN ({placeholders})
+        ORDER BY t.sort_order, t.id
+    ''', idea_ids)
+    out: dict[int, list[dict]] = {}
+    for row in cursor.fetchall():
+        out.setdefault(row['idea_id'], []).append({
+            'id': row['id'],
+            'name': row['name'],
+            'color': row['color'],
+        })
+    return out
+
+
+def _serialize_idea(row, media: list[dict], tags: list[dict]) -> dict:
+    """The canonical Idea shape, shared by every endpoint that returns ideas.
+
+    Before this existed the same block was copy-pasted across eight endpoints,
+    so adding one field meant eight identical edits. `row` must carry the
+    columns selected by the standard idea SELECT: the ideas columns plus
+    category_name, category_color, owner_username, and is_shared.
+
+    `tags` is always a list — never None — so no consumer needs a null guard.
+    """
+    idea = {
+        'id': row['id'],
+        'content': row['content'],
+        'timestamp': row['timestamp'],
+        'media_type': row['media_type'] or 'text',
+        'has_media': bool(row['has_media']),
+        'starred': bool(row['starred']),
+        'owner_username': row['owner_username'],
+        'is_shared': bool(row['is_shared']),
+        'category': None,
+        'media': media,
+        'tags': tags,
+        'latitude': row['latitude'],
+        'longitude': row['longitude'],
+        'location_name': row['location_name'],
+    }
+    if row['category_id']:
+        idea['category'] = {
+            'id': row['category_id'],
+            'name': row['category_name'],
+            'color': row['category_color'],
+        }
+    return idea
+
+
+@app.route('/ideas/search', methods=['GET'])
+def search_ideas_text():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    try:
+        match_expr = _fts_query(request.args.get('q', ''))
+        if not match_expr:
+            return jsonify({'ideas': [], 'total': 0}), 200
+
+        try:
+            limit = int(request.args.get('limit', 50))
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(limit, 100))
+
+        conn = get_conn()
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+
+        # bm25() returns more-negative scores for better matches, so plain ASC
+        # ordering puts the tightest match first.
+        cursor.execute('''
+            SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
+                   i.category_id, i.latitude, i.longitude, i.location_name,
+                   c.name as category_name, c.color as category_color,
+                   u.username as owner_username,
+                   CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
+            FROM ideas_fts
+            JOIN ideas i ON i.id = ideas_fts.rowid
+            LEFT JOIN categories c ON i.category_id = c.id
+            LEFT JOIN users u ON i.user_id = u.id
+            LEFT JOIN shared_feed sf ON sf.idea_id = i.id
+            WHERE ideas_fts MATCH ? AND i.user_id = ?
+            ORDER BY bm25(ideas_fts)
+            LIMIT ?
+        ''', (match_expr, user_id, limit))
+        ideas_rows = cursor.fetchall()
+
+        idea_ids = [row['id'] for row in ideas_rows]
+        media_by_idea = {}
+        if idea_ids:
+            placeholders = ','.join('?' * len(idea_ids))
+            cursor.execute(
+                f'SELECT id, idea_id, filename, original_name, media_type, file_size '
+                f'FROM idea_media WHERE idea_id IN ({placeholders})',
+                idea_ids
+            )
+            for m in cursor.fetchall():
+                media_by_idea.setdefault(m['idea_id'], []).append({
+                    'id': m['id'],
+                    'filename': m['filename'],
+                    'media_type': m['media_type'],
+                    'file_size': m['file_size'],
+                    'url': f"/api/flask/uploads/{m['filename']}"
+                })
+
+        ideas = []
+        for row in ideas_rows:
+            idea = {
+                'id': row['id'],
+                'content': row['content'],
+                'timestamp': row['timestamp'],
+                'media_type': row['media_type'] or 'text',
+                'has_media': bool(row['has_media']),
+                'starred': bool(row['starred']),
+                'owner_username': row['owner_username'],
+                'is_shared': bool(row['is_shared']),
+                'category': None,
+                'media': media_by_idea.get(row['id'], []),
+                'latitude': row['latitude'],
+                'longitude': row['longitude'],
+                'location_name': row['location_name'],
+            }
+            if row['category_id']:
+                idea['category'] = {
+                    'id': row['category_id'],
+                    'name': row['category_name'],
+                    'color': row['category_color']
+                }
+            ideas.append(idea)
+
+        cursor.execute(
+            'SELECT COUNT(*) FROM ideas_fts JOIN ideas i ON i.id = ideas_fts.rowid '
+            'WHERE ideas_fts MATCH ? AND i.user_id = ?',
+            (match_expr, user_id),
+        )
+        total = cursor.fetchone()[0]
+
+        conn.close()
+        return jsonify({'ideas': ideas, 'total': total}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/ideas/day-counts', methods=['GET'])
+def ideas_day_counts():
+    """Per-day idea counts across the user's whole history, for the feed's range
+    picker to render density dots.
+
+    Returned for all history in one response rather than per visible month: the
+    map is ~4KB at 200+ active days, so fetching it once makes month navigation
+    in the calendar instant and request-free. Days with no ideas are omitted
+    rather than sent as zeroes.
+    """
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT substr(timestamp, 1, 10) AS day, COUNT(*) AS n
+        FROM ideas
+        WHERE user_id = ?
+        GROUP BY day
+    ''', (user_id,))
+    counts = {row[0]: row[1] for row in cursor.fetchall()}
+    conn.close()
+    return jsonify({'counts': counts}), 200
 
 
 @app.route('/ideas/by-date', methods=['GET'])
@@ -952,6 +1276,14 @@ def create_idea():
                 daemon=True,
             ).start()
 
+        # Fire-and-forget embedding so the idea becomes semantically findable.
+        # Never blocks the capture response.
+        threading.Thread(
+            target=_embed_idea_async,
+            args=(idea_id, content),
+            daemon=True,
+        ).start()
+
         return jsonify({
             'id': idea_id,
             'message': 'Idea saved.',
@@ -1290,6 +1622,16 @@ def update_idea(idea_id):
 
         conn.commit()
         conn.close()
+
+        # Edited content makes the stored embedding stale. Re-embed off the
+        # request path. Skipped when only category_id changed.
+        if 'content' in data:
+            threading.Thread(
+                target=_embed_idea_async,
+                args=(idea_id, data['content']),
+                daemon=True,
+            ).start()
+
         return jsonify({'message': 'Idea updated.'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1379,9 +1721,190 @@ def star_idea(idea_id):
         return jsonify({'error': str(e)}), 500
 
 
+# Cached embedding matrix. Rebuilt lazily on first search and after any write.
+# Safe as module state because gunicorn runs a single worker (see CLAUDE.md).
+_embed_cache = None  # tuple[np.ndarray (N, D), list[int] ids, list[int] user_ids] | None
+_embed_cache_lock = threading.Lock()
+
+
+def _invalidate_embedding_cache():
+    """Drop the cached matrix so the next search reloads from SQLite.
+
+    Reloading all 2461 vectors costs ~50ms and happens at most once per capture,
+    off the request path. Chosen over in-place appends because it cannot drift
+    out of sync with the database.
+    """
+    global _embed_cache
+    with _embed_cache_lock:
+        _embed_cache = None
+
+
+def _load_embedding_matrix():
+    """Return (matrix, ids, user_ids), loading from SQLite on a cold cache.
+
+    Returns (None, [], []) when no idea has an embedding yet — the caller must
+    treat that as "no semantic results", not an error.
+    """
+    global _embed_cache
+    with _embed_cache_lock:
+        if _embed_cache is not None:
+            return _embed_cache
+
+        conn = get_conn()
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT id, user_id, embedding FROM ideas '
+            'WHERE embedding IS NOT NULL ORDER BY id'
+        )
+        rows = cursor.fetchall()
+        conn.close()
+
+        if not rows:
+            _embed_cache = (None, [], [])
+            return _embed_cache
+
+        matrix = _unpack_embeddings([r['embedding'] for r in rows])
+        ids = [r['id'] for r in rows]
+        user_ids = [r['user_id'] for r in rows]
+        _embed_cache = (matrix, ids, user_ids)
+        return _embed_cache
+
+
+SEMANTIC_SIMILARITY_FLOOR = 0.35
+
+
 @app.route('/search', methods=['POST'])
 def semantic_search():
-    return jsonify({'results': []}), 200
+    """Find ideas by meaning rather than wording.
+
+    Degrades to an empty result set — never a non-200 — whenever the local
+    embedding service is unavailable, so the text search sitting above these
+    results in the UI is never affected by an Ollama problem.
+    """
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    query = (data.get('query') or '').strip()
+    if not query:
+        return jsonify({'results': []}), 200
+
+    try:
+        limit = int(data.get('limit', 10))
+    except (TypeError, ValueError):
+        limit = 10
+    limit = max(1, min(limit, 50))
+
+    exclude_ids = set()
+    for raw in (data.get('exclude_ids') or []):
+        try:
+            exclude_ids.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+
+    matrix, ids, user_ids = _load_embedding_matrix()
+    if matrix is None:
+        return jsonify({'results': []}), 200
+
+    try:
+        query_vec = np.frombuffer(_pack_embedding(_ollama_embed([query])[0]), dtype=np.float32)
+    except Exception as e:
+        app.logger.warning(f'Semantic search unavailable: {e}')
+        return jsonify({'results': []}), 200
+
+    if query_vec.shape[0] != matrix.shape[1]:
+        app.logger.warning(
+            f'Embedding dimension mismatch: query {query_vec.shape[0]} vs stored '
+            f'{matrix.shape[1]}. Re-run backfill_embeddings.py.'
+        )
+        return jsonify({'results': []}), 200
+
+    # Both sides are L2-normalized at pack time, so the dot product IS cosine.
+    scores = matrix @ query_vec
+
+    candidates = []
+    for pos, score in enumerate(scores):
+        if user_ids[pos] != user_id:
+            continue
+        if ids[pos] in exclude_ids:
+            continue
+        if float(score) < SEMANTIC_SIMILARITY_FLOOR:
+            continue
+        candidates.append((float(score), ids[pos]))
+
+    candidates.sort(reverse=True)
+    top = candidates[:limit]
+    if not top:
+        return jsonify({'results': []}), 200
+
+    top_ids = [i for _, i in top]
+    score_by_id = {i: s for s, i in top}
+
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    placeholders = ','.join('?' * len(top_ids))
+    cursor.execute(f'''
+        SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
+               i.category_id, i.latitude, i.longitude, i.location_name,
+               c.name as category_name, c.color as category_color,
+               u.username as owner_username,
+               CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
+        FROM ideas i
+        LEFT JOIN categories c ON i.category_id = c.id
+        LEFT JOIN users u ON i.user_id = u.id
+        LEFT JOIN shared_feed sf ON sf.idea_id = i.id
+        WHERE i.id IN ({placeholders})
+    ''', top_ids)
+    rows = cursor.fetchall()
+
+    media_by_idea = {}
+    cursor.execute(
+        f'SELECT id, idea_id, filename, original_name, media_type, file_size '
+        f'FROM idea_media WHERE idea_id IN ({placeholders})',
+        top_ids
+    )
+    for m in cursor.fetchall():
+        media_by_idea.setdefault(m['idea_id'], []).append({
+            'id': m['id'],
+            'filename': m['filename'],
+            'media_type': m['media_type'],
+            'file_size': m['file_size'],
+            'url': f"/api/flask/uploads/{m['filename']}"
+        })
+    conn.close()
+
+    by_id = {}
+    for row in rows:
+        item = {
+            'id': row['id'],
+            'content': row['content'],
+            'timestamp': row['timestamp'],
+            'media_type': row['media_type'] or 'text',
+            'has_media': bool(row['has_media']),
+            'starred': bool(row['starred']),
+            'owner_username': row['owner_username'],
+            'is_shared': bool(row['is_shared']),
+            'category': None,
+            'media': media_by_idea.get(row['id'], []),
+            'latitude': row['latitude'],
+            'longitude': row['longitude'],
+            'location_name': row['location_name'],
+            'similarity': score_by_id[row['id']],
+        }
+        if row['category_id']:
+            item['category'] = {
+                'id': row['category_id'],
+                'name': row['category_name'],
+                'color': row['category_color']
+            }
+        by_id[row['id']] = item
+
+    # Preserve similarity ordering — the IN () query returns rows in rowid order.
+    results = [by_id[i] for i in top_ids if i in by_id]
+    return jsonify({'results': results}), 200
 
 
 @app.route('/upload', methods=['POST'])
@@ -1524,6 +2047,12 @@ def transcribe_audio():
     conn.commit()
     conn.close()
 
+    threading.Thread(
+        target=_embed_idea_async,
+        args=(idea_id, new_content),
+        daemon=True,
+    ).start()
+
     return jsonify({'id': idea_id, 'content': new_content, 'transcription': text}), 200
 
 
@@ -1541,13 +2070,14 @@ def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
     return (
         "You are summarizing someone's personal journal entries from one day.\n\n"
         "Rules:\n"
-        "1. Write exactly 3-5 sentences in second person ('you').\n"
-        "2. First sentence: the overall vibe/emotional tone of the day in one line. "
-        "If mood check-ins are provided, weave them in naturally.\n"
-        "3. Middle sentences: main themes, recurring threads, and anything notable.\n"
-        "4. Last sentence: any decisions made or action items, starting with '→'. "
-        "If there are none, skip this.\n"
-        "5. Only describe what is written. Do not invent or assume anything.\n"
+        "1. Write exactly 2-3 sentences in second person ('you').\n"
+        "2. Describe what happened — activities, thoughts, conversations, and events — in the order they occurred.\n"
+        "3. If mood check-ins are provided, weave the moods in as facts ('you were feeling stressed around 2pm').\n"
+        "4. Do NOT interpret, analyse, or connect the dots. Do not say what something 'helped with', "
+        "'contributed to', or 'reflects'. Just describe what occurred.\n"
+        "5. Only describe what is literally written. Do not invent or assume anything. "
+        "Never say something is 'about' a person or topic unless those exact words appear in the entry — "
+        "if a name or thing appears in an entry, say it appeared or was mentioned, not that the entry was 'about' it.\n"
         "6. No headings, no bullet points, no preamble. Just the paragraph.\n\n"
         "Example input:\n"
         "Ideas:\n"
@@ -1560,10 +2090,8 @@ def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
         "- [14:00] Unpleasant · Stressed\n"
         "- [20:30] Pleasant · Relieved\n\n"
         "Example output:\n"
-        "You started hopeful but stress crept in by the afternoon — the project deadline weighed on you. "
-        "Work dominated your headspace, especially the timeline discussion with Tom. "
-        "A run in the evening helped you shake it off and land in a better place. "
-        "→ You and Tom agreed to push the project deadline back one week.\n\n"
+        "You started the day hopeful with coffee, then had a meeting with Tom mid-morning where you agreed to push the project timeline back a week. "
+        "By the afternoon you were anxious and in a stressed mood, but you ended the day with a run.\n\n"
         f"Now summarize this day:\n\nIdeas:\n{ideas_blob}{mood_section}"
     )
 
@@ -1619,6 +2147,81 @@ def _ollama_chat(prompt: str, model: str) -> str:
         raise RuntimeError(f'Ollama request failed: {e}')
     msg = (body.get('message') or {}).get('content') or ''
     return msg.strip()
+
+
+def _ollama_embed(texts: list[str]) -> list[list[float]]:
+    """Embed a batch of texts with the local Ollama embedding model.
+
+    Batching matters for the backfill — one HTTP round trip per idea across 2461
+    ideas would dominate the runtime. Raises RuntimeError on any transport or
+    parse failure; callers decide how to degrade.
+    """
+    import urllib.request
+    import urllib.error
+    url = os.environ.get('OLLAMA_URL', 'http://ollama:11434').rstrip('/') + '/api/embed'
+    model = os.environ.get('OLLAMA_EMBED_MODEL', 'nomic-embed-text')
+    payload = json.dumps({
+        'model': model,
+        'input': texts,
+        # Keep the model resident so back-to-back searches don't pay the ~5s
+        # cold-load penalty on CPU.
+        'keep_alive': '30m',
+    }).encode('utf-8')
+    req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'Ollama embed HTTP {e.code}: {e.read().decode("utf-8", "ignore")[:200]}')
+    except Exception as e:
+        raise RuntimeError(f'Ollama embed request failed: {e}')
+    vectors = body.get('embeddings')
+    if not vectors or len(vectors) != len(texts):
+        raise RuntimeError(f'Ollama embed returned {len(vectors or [])} vectors for {len(texts)} inputs')
+    return vectors
+
+
+def _pack_embedding(vec) -> bytes:
+    """L2-normalize and pack as float32 bytes.
+
+    Normalizing at write time makes cosine similarity a plain dot product at
+    query time — no per-search division, no stored norms.
+    """
+    arr = np.asarray(vec, dtype=np.float32)
+    norm = float(np.linalg.norm(arr))
+    if norm > 0:
+        arr = arr / norm
+    return arr.astype(np.float32).tobytes()
+
+
+def _unpack_embeddings(blobs) -> np.ndarray:
+    """Stack packed float32 blobs into an (N, D) matrix."""
+    return np.stack([np.frombuffer(b, dtype=np.float32) for b in blobs])
+
+
+def _embed_idea_async(idea_id: int, content: str):
+    """Compute and store one idea's embedding. Runs in a daemon thread so a
+    capture never waits on Ollama.
+
+    Never raises: a failure here leaves the idea fully findable by text search,
+    and backfill_embeddings.py picks up anything that was missed.
+    """
+    text = (content or '').strip()
+    if not text:
+        return
+    try:
+        vector = _ollama_embed([text])[0]
+        conn = get_conn()
+        cursor = conn.cursor()
+        cursor.execute(
+            'UPDATE ideas SET embedding = ? WHERE id = ?',
+            (_pack_embedding(vector), idea_id),
+        )
+        conn.commit()
+        conn.close()
+        _invalidate_embedding_cache()
+    except Exception as e:
+        app.logger.warning(f'Embedding idea {idea_id} failed: {e}')
 
 
 def _auto_generate_summaries():

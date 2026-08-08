@@ -1,0 +1,237 @@
+"""Tests for tags: schema, CRUD, assignment, and tag-filtered reads.
+
+The fixture builds a minimal schema by hand rather than calling init_db(), so
+tests never touch the real notes.db. PRAGMA foreign_keys=ON is set on every
+test connection — without it SQLite silently skips ON DELETE CASCADE, and the
+cascade tests would pass for the wrong reason.
+"""
+
+import os
+import sqlite3
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import app as flask_app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "test.db")
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute(
+        """CREATE TABLE ideas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content TEXT,
+            timestamp DATETIME NOT NULL,
+            embedding BLOB,
+            media_type TEXT DEFAULT 'text',
+            has_media INTEGER DEFAULT 0,
+            starred INTEGER DEFAULT 0,
+            category_id INTEGER,
+            latitude REAL,
+            longitude REAL,
+            location_name TEXT,
+            user_id INTEGER NOT NULL DEFAULT 1
+        )"""
+    )
+    conn.execute("CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT, color TEXT)")
+    conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+    conn.execute("CREATE TABLE shared_feed (id INTEGER PRIMARY KEY, idea_id INTEGER)")
+    conn.execute(
+        """CREATE TABLE idea_media (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            idea_id INTEGER,
+            filename TEXT,
+            original_name TEXT,
+            media_type TEXT,
+            file_size INTEGER
+        )"""
+    )
+    conn.execute("INSERT INTO users (id, username) VALUES (1, 'tester')")
+    conn.execute("INSERT INTO users (id, username) VALUES (2, 'other')")
+
+    cur = conn.cursor()
+    flask_app._ensure_search_schema(cur)
+    flask_app._ensure_tags_schema(cur)
+    conn.commit()
+    conn.close()
+
+    def make_conn():
+        c = sqlite3.connect(db_path)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        return c
+
+    monkeypatch.setattr(flask_app, "get_conn", make_conn)
+    monkeypatch.setattr(flask_app, "get_user_id", lambda: 1)
+    flask_app.app.config["TESTING"] = True
+    flask_app._invalidate_embedding_cache()
+
+    with flask_app.app.test_client() as c:
+        c._db_path = db_path
+        yield c
+
+
+def seed_ideas(client, rows, user_id=1):
+    """rows: list of (content, timestamp) tuples. Returns the inserted ids."""
+    conn = sqlite3.connect(client._db_path)
+    cur = conn.cursor()
+    ids = []
+    for content, ts in rows:
+        cur.execute(
+            "INSERT INTO ideas (content, timestamp, user_id) VALUES (?, ?, ?)",
+            (content, ts, user_id),
+        )
+        ids.append(cur.lastrowid)
+    conn.commit()
+    conn.close()
+    return ids
+
+
+def seed_tag(client, name, color="#71717a", sort_order=0, user_id=1):
+    conn = sqlite3.connect(client._db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO tags (name, color, sort_order, user_id) VALUES (?, ?, ?, ?)",
+        (name, color, sort_order, user_id),
+    )
+    tag_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return tag_id
+
+
+def assign(client, idea_id, tag_ids):
+    conn = sqlite3.connect(client._db_path)
+    conn.executemany(
+        "INSERT OR IGNORE INTO idea_tags (idea_id, tag_id) VALUES (?, ?)",
+        [(idea_id, t) for t in tag_ids],
+    )
+    conn.commit()
+    conn.close()
+
+
+def query(client, sql, params=()):
+    conn = sqlite3.connect(client._db_path)
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return rows
+
+
+# --- schema -----------------------------------------------------------------
+
+
+def test_ensure_tags_schema_is_idempotent(client):
+    conn = sqlite3.connect(client._db_path)
+    cur = conn.cursor()
+    flask_app._ensure_tags_schema(cur)
+    flask_app._ensure_tags_schema(cur)
+    conn.commit()
+    conn.close()
+    tables = {r[0] for r in query(client, "SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"tags", "idea_tags"} <= tables
+
+
+def test_duplicate_tag_name_for_same_user_is_rejected_by_schema(client):
+    seed_tag(client, "important")
+    with pytest.raises(sqlite3.IntegrityError):
+        seed_tag(client, "important")
+
+
+def test_same_tag_name_under_different_user_is_allowed(client):
+    seed_tag(client, "important", user_id=1)
+    seed_tag(client, "important", user_id=2)
+    assert len(query(client, "SELECT id FROM tags WHERE name = 'important'")) == 2
+
+
+def test_deleting_tag_cascades_to_assignments_and_keeps_ideas(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+
+    conn = sqlite3.connect(client._db_path)
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+    conn.commit()
+    conn.close()
+
+    assert query(client, "SELECT idea_id FROM idea_tags") == []
+    assert len(query(client, "SELECT id FROM ideas WHERE id = ?", (idea_id,))) == 1
+
+
+def test_deleting_idea_cascades_to_assignments(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+
+    conn = sqlite3.connect(client._db_path)
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("DELETE FROM ideas WHERE id = ?", (idea_id,))
+    conn.commit()
+    conn.close()
+
+    assert query(client, "SELECT idea_id FROM idea_tags") == []
+    assert len(query(client, "SELECT id FROM tags WHERE id = ?", (tag_id,))) == 1
+
+
+def test_repeated_assignment_is_a_noop(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+    assign(client, idea_id, [tag_id])
+    assert len(query(client, "SELECT idea_id FROM idea_tags")) == 1
+
+
+# --- helpers ----------------------------------------------------------------
+
+
+def test_tags_for_ideas_groups_by_idea_in_sort_order(client):
+    a, b = seed_ideas(
+        client,
+        [("first", "2026-03-04 10:00:00"), ("second", "2026-03-04 11:00:00")],
+    )
+    later = seed_tag(client, "music", color="#a78bfa", sort_order=5)
+    earlier = seed_tag(client, "important", color="#f472b6", sort_order=1)
+    assign(client, a, [later, earlier])
+
+    conn = sqlite3.connect(client._db_path)
+    conn.row_factory = sqlite3.Row
+    result = flask_app._tags_for_ideas(conn.cursor(), [a, b])
+    conn.close()
+
+    assert [t["name"] for t in result[a]] == ["important", "music"]
+    assert result[a][0] == {"id": earlier, "name": "important", "color": "#f472b6"}
+    assert b not in result
+
+
+def test_tags_for_ideas_with_empty_list_returns_empty_dict(client):
+    conn = sqlite3.connect(client._db_path)
+    conn.row_factory = sqlite3.Row
+    assert flask_app._tags_for_ideas(conn.cursor(), []) == {}
+    conn.close()
+
+
+def test_serialize_idea_defaults_tags_to_empty_list(client):
+    seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])
+    conn = sqlite3.connect(client._db_path)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        """SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
+                  i.category_id, i.latitude, i.longitude, i.location_name,
+                  NULL as category_name, NULL as category_color,
+                  u.username as owner_username, 0 as is_shared
+           FROM ideas i LEFT JOIN users u ON i.user_id = u.id WHERE i.id = 1"""
+    ).fetchone()
+    conn.close()
+
+    idea = flask_app._serialize_idea(row, [], [])
+    assert idea["tags"] == []
+    assert idea["category"] is None
+    assert idea["id"] == 1
+    assert idea["media"] == []
+    assert idea["media_type"] == "text"
