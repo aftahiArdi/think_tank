@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 interface SearchResultsProps {
   query: string;
+  tagId: number | null;
   matches: Idea[];
   related: SearchResult[];
   isSearching: boolean;
@@ -26,6 +27,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function SearchResults({
   query,
+  tagId,
   matches,
   related,
   isSearching,
@@ -42,7 +44,11 @@ export function SearchResults({
     [query]
   );
 
-  if (!query.trim()) {
+  // A tag with an empty search box is a browse, not a search — different
+  // section label, different empty copy, and no semantic section.
+  const browsing = !query.trim() && tagId != null;
+
+  if (!query.trim() && tagId == null) {
     return (
       <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
         Search your ideas
@@ -66,7 +72,7 @@ export function SearchResults({
   if (nothingAnywhere) {
     return (
       <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
-        No ideas found.
+        {browsing ? "Nothing tagged yet." : "No ideas found."}
       </div>
     );
   }
@@ -75,7 +81,9 @@ export function SearchResults({
     <div className="space-y-6">
       {matches.length > 0 && (
         <div className="space-y-2">
-          <SectionLabel>Matches · {matches.length}</SectionLabel>
+          <SectionLabel>
+            {browsing ? "Tagged" : "Matches"} · {matches.length}
+          </SectionLabel>
           {matches.map((idea) => (
             <IdeaCard key={idea.id} idea={idea} highlight={terms} />
           ))}

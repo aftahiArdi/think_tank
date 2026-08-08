@@ -176,8 +176,16 @@ export function HomeClient() {
               onQueryChange={search.setQuery}
               onClear={search.clear}
             />
+            <TagChips
+              mode="filter"
+              value={search.tagId}
+              onChange={search.setTagId}
+              onManage={() => setSettingsOpen(true)}
+              className="mb-4"
+            />
             <SearchResults
               query={search.query}
+              tagId={search.tagId}
               matches={search.matches}
               related={search.related}
               isSearching={search.isSearching}

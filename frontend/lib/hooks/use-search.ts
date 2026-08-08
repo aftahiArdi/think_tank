@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { searchIdeasText, searchIdeas } from "@/lib/api";
+import { searchIdeasText, searchIdeas, fetchIdeas } from "@/lib/api";
 import type { Idea, SearchResult } from "@/lib/types";
 
 // Text results land fast enough to feel instant while typing; the semantic call
@@ -10,13 +10,14 @@ const SEMANTIC_DEBOUNCE_MS = 400;
 
 export function useSearch() {
   const [query, setQuery] = useState("");
+  const [tagId, setTagId] = useState<number | null>(null);
   const [matches, setMatches] = useState<Idea[]>([]);
   const [related, setRelated] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isLoadingRelated, setIsLoadingRelated] = useState(false);
 
   // Monotonic request counters. Responses that resolve out of order are dropped
-  // rather than overwriting results from a newer keystroke.
+  // rather than overwriting results from a newer keystroke or tag tap.
   const textSeq = useRef(0);
   const semanticSeq = useRef(0);
 
@@ -27,7 +28,8 @@ export function useSearch() {
 
   useEffect(() => {
     const q = query.trim();
-    if (!q) {
+
+    if (!q && tagId == null) {
       setMatches([]);
       setRelated([]);
       setIsSearching(false);
@@ -37,23 +39,36 @@ export function useSearch() {
 
     setIsSearching(true);
     const seq = ++textSeq.current;
+    // A tag tap is deliberate, unlike a keystroke, so browsing a tag runs with
+    // no debounce. Typing still waits out the pause.
+    const delay = q ? TEXT_DEBOUNCE_MS : 0;
     const timer = setTimeout(async () => {
       try {
-        const { ideas } = await searchIdeasText(q);
+        // With no query this is a browse, not a search: the feed endpoint gives
+        // newest-first ordering and pagination, which bm25 ranking cannot.
+        const { ideas } = q
+          ? await searchIdeasText(q, 50, tagId)
+          : await fetchIdeas(undefined, 50, null, tagId);
         if (seq === textSeq.current) setMatches(ideas);
       } catch {
         if (seq === textSeq.current) setMatches([]);
       } finally {
         if (seq === textSeq.current) setIsSearching(false);
       }
-    }, TEXT_DEBOUNCE_MS);
+    }, delay);
 
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, tagId]);
 
   useEffect(() => {
     const q = query.trim();
-    if (!q) return;
+    // No query means nothing to be semantically related *to*, so the browse
+    // case skips this request entirely.
+    if (!q) {
+      setRelated([]);
+      setIsLoadingRelated(false);
+      return;
+    }
 
     setIsLoadingRelated(true);
     const seq = ++semanticSeq.current;
@@ -64,7 +79,7 @@ export function useSearch() {
         // `matches`: an effect dependency would re-fire the semantic request
         // every time text results land, doubling Ollama calls per keystroke.
         const excludeIds = matchesRef.current.map((m) => m.id);
-        const { results } = await searchIdeas(q, excludeIds);
+        const { results } = await searchIdeas(q, excludeIds, 10, tagId);
         if (seq === semanticSeq.current) setRelated(results);
       } catch {
         if (seq === semanticSeq.current) setRelated([]);
@@ -74,9 +89,22 @@ export function useSearch() {
     }, SEMANTIC_DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, tagId]);
 
-  const clear = useCallback(() => setQuery(""), []);
+  const clear = useCallback(() => {
+    setQuery("");
+    setTagId(null);
+  }, []);
 
-  return { query, setQuery, matches, related, isSearching, isLoadingRelated, clear };
+  return {
+    query,
+    setQuery,
+    tagId,
+    setTagId,
+    matches,
+    related,
+    isSearching,
+    isLoadingRelated,
+    clear,
+  };
 }
