@@ -8,24 +8,53 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-export async function fetchIdeas(before?: string, limit: number = 50) {
+export interface DateRange {
+  from: string; // YYYY-MM-DD, inclusive
+  to: string;   // YYYY-MM-DD, inclusive
+}
+
+export async function fetchIdeas(
+  before?: string,
+  limit: number = 50,
+  range?: DateRange | null,
+  tagId?: number | null,
+) {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
   params.set("limit", String(limit));
+  // Only appended when a range is active, so ordinary feed requests stay
+  // byte-identical to what they were before range mode existed.
+  if (range) {
+    params.set("from", range.from);
+    params.set("to", range.to);
+  }
+  if (tagId != null) params.set("tag_id", String(tagId));
   const res = await fetch(`${API_BASE}/ideas?${params.toString()}`);
-  return handleResponse<{ ideas: import("./types").Idea[]; next_before: string | null }>(res);
+  return handleResponse<{
+    ideas: import("./types").Idea[];
+    next_before: string | null;
+    total?: number;
+  }>(res);
+}
+
+/** Per-day idea counts across all history — powers the range picker's density dots. */
+export async function fetchDayCounts() {
+  const res = await fetch(`${API_BASE}/ideas/day-counts`);
+  return handleResponse<{ counts: Record<string, number> }>(res);
 }
 
 export async function createIdea(
   content: string,
   categoryId?: number,
   location?: { latitude: number; longitude: number } | null,
+  tagIds?: number[],
 ) {
   const body: Record<string, unknown> = { content, category_id: categoryId };
   if (location) {
     body.latitude = location.latitude;
     body.longitude = location.longitude;
   }
+  if (tagIds && tagIds.length > 0) body.tag_ids = tagIds;
   const res = await fetch(`${API_BASE}/ideas`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -88,11 +117,23 @@ export async function starIdea(id: number, starred: boolean): Promise<import("./
   return handleResponse<import("./types").Idea>(res);
 }
 
-export async function searchIdeas(query: string) {
+export async function searchIdeasText(query: string, limit = 50, tagId?: number | null) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  if (tagId != null) params.set("tag_id", String(tagId));
+  const res = await fetch(`${API_BASE}/ideas/search?${params.toString()}`);
+  return handleResponse<{ ideas: import("./types").Idea[]; total: number }>(res);
+}
+
+export async function searchIdeas(
+  query: string,
+  excludeIds: number[] = [],
+  limit = 10,
+  tagId?: number | null,
+) {
   const res = await fetch(`${API_BASE}/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query, exclude_ids: excludeIds, limit, tag_id: tagId ?? null }),
   });
   return handleResponse<{ results: import("./types").SearchResult[] }>(res);
 }
@@ -313,4 +354,47 @@ export async function fetchMoods(days: number = 30) {
 export async function deleteMood(id: number) {
   const res = await fetch(`${API_BASE}/moods/${id}`, { method: "DELETE" });
   return handleResponse<{ ok: true }>(res);
+}
+
+// --- Tags ---
+
+export async function listTags() {
+  const res = await fetch(`${API_BASE}/tags`);
+  return handleResponse<{ tags: import("./types").Tag[] }>(res);
+}
+
+export async function createTag(name: string, color?: string) {
+  const res = await fetch(`${API_BASE}/tags`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, color }),
+  });
+  return handleResponse<import("./types").Tag>(res);
+}
+
+export async function updateTag(
+  id: number,
+  data: { name?: string; color?: string; sort_order?: number },
+) {
+  const res = await fetch(`${API_BASE}/tags/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<{ message: string }>(res);
+}
+
+export async function deleteTag(id: number) {
+  const res = await fetch(`${API_BASE}/tags/${id}`, { method: "DELETE" });
+  return handleResponse<{ message: string }>(res);
+}
+
+/** Replaces the idea's entire tag set — the UI always knows the full desired state. */
+export async function setIdeaTags(ideaId: number, tagIds: number[]) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/tags`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tag_ids: tagIds }),
+  });
+  return handleResponse<{ tags: import("./types").Tag[] }>(res);
 }

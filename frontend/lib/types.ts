@@ -13,6 +13,15 @@ export interface Category {
   sort_order: number;
 }
 
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  sort_order: number;
+  /** Present on GET /tags; not included on tags nested inside an Idea. */
+  idea_count?: number;
+}
+
 export interface Idea {
   id: number;
   content: string;
@@ -23,6 +32,7 @@ export interface Idea {
   owner_username: string;
   is_shared: boolean;
   category: Category | null;
+  tags: Tag[];
   media: IdeaMedia[];
   latitude: number | null;
   longitude: number | null;
@@ -57,12 +67,10 @@ export interface FeedIdeaDetail {
   media: IdeaMedia[];
 }
 
-export interface SearchResult {
-  id: number;
-  content: string;
-  timestamp: string;
+// Semantic results carry the full idea shape so IdeaCard renders them
+// identically to feed and text-search results.
+export interface SearchResult extends Idea {
   similarity: number;
-  category: Category | null;
 }
 
 export type ThemeName =

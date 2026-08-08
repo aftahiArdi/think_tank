@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from "react";
 import useSWR from "swr";
 import { fetchIdeas, createIdea, deleteIdea, updateIdea, starIdea as apiStarIdea } from "@/lib/api";
 import { getCurrentUsername } from "@/lib/biometric";
-import type { Idea } from "@/lib/types";
+import type { Idea, Tag } from "@/lib/types";
 
 // Persist the feed to localStorage so cold opens paint from disk in <50ms instead
 // of waiting on the network. Only the most recent slice is cached to stay well under
@@ -10,7 +10,7 @@ import type { Idea } from "@/lib/types";
 const CACHE_LIMIT = 200;
 const PAGE_SIZE = 50;
 
-type FeedResponse = { ideas: Idea[]; next_before: string | null };
+type FeedResponse = { ideas: Idea[]; next_before: string | null; total?: number };
 
 const cacheKey = () => {
   const user = getCurrentUsername() ?? "anon";
@@ -36,6 +36,7 @@ function writeFeedCache(data: FeedResponse): void {
     const trimmed: FeedResponse = {
       ideas: data.ideas.slice(0, CACHE_LIMIT),
       next_before: data.next_before,
+      total: data.total,
     };
     localStorage.setItem(cacheKey(), JSON.stringify(trimmed));
   } catch {
@@ -96,6 +97,7 @@ export function useIdeas(fallbackData?: FeedResponse) {
     content: string,
     categoryId?: number,
     location?: { latitude: number; longitude: number } | null,
+    tags: Tag[] = [],
   ) => {
     const tempId = -Date.now();
     const optimistic: Idea = {
@@ -108,6 +110,9 @@ export function useIdeas(fallbackData?: FeedResponse) {
       owner_username: "",
       is_shared: false,
       category: null,
+      // Full tag objects rather than ids: the optimistic card renders its pills
+      // immediately, with no lookup against the tag list.
+      tags,
       media: [],
       latitude: location?.latitude ?? null,
       longitude: location?.longitude ?? null,
@@ -126,7 +131,12 @@ export function useIdeas(fallbackData?: FeedResponse) {
     // result (location_name) fills in on the card within a few seconds.
     mutate(
       async () => {
-        const created = await createIdea(content, categoryId, location ?? null);
+        const created = await createIdea(
+          content,
+          categoryId,
+          location ?? null,
+          tags.map((t) => t.id),
+        );
         setTimeout(() => { mutate().catch(() => {}); }, 3500);
         return {
           ideas: [{ ...optimistic, id: created.id }, ...prevList],
@@ -185,6 +195,7 @@ export function useIdeas(fallbackData?: FeedResponse) {
 
   return {
     ideas,
+    total: data?.total ?? ideas.length,
     isLoading,
     error,
     mutate: refresh,
