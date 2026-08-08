@@ -235,3 +235,41 @@ def test_serialize_idea_defaults_tags_to_empty_list(client):
     assert idea["id"] == 1
     assert idea["media"] == []
     assert idea["media_type"] == "text"
+
+
+# --- serializer rollout -----------------------------------------------------
+
+
+def test_list_ideas_includes_tags(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important", color="#f472b6")
+    assign(client, idea_id, [tag_id])
+
+    body = client.get("/ideas").get_json()
+    assert body["ideas"][0]["tags"] == [
+        {"id": tag_id, "name": "important", "color": "#f472b6"}
+    ]
+
+
+def test_list_ideas_untagged_has_empty_tags(client):
+    seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])
+    body = client.get("/ideas").get_json()
+    assert body["ideas"][0]["tags"] == []
+
+
+def test_get_single_idea_includes_tags(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+
+    body = client.get(f"/ideas/{idea_id}").get_json()
+    assert [t["name"] for t in body["tags"]] == ["important"]
+
+
+def test_text_search_includes_tags(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+
+    body = client.get("/ideas/search?q=espresso").get_json()
+    assert [t["name"] for t in body["ideas"][0]["tags"]] == ["important"]

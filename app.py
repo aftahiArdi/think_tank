@@ -599,30 +599,15 @@ def list_ideas():
                     'url': f"/api/flask/uploads/{m['filename']}"
                 })
 
-        ideas = []
-        for row in ideas_rows:
-            idea = {
-                'id': row['id'],
-                'content': row['content'],
-                'timestamp': row['timestamp'],
-                'media_type': row['media_type'] or 'text',
-                'has_media': bool(row['has_media']),
-                'starred': bool(row['starred']),
-                'owner_username': row['owner_username'],
-                'is_shared': bool(row['is_shared']),
-                'category': None,
-                'media': media_by_idea.get(row['id'], []),
-                'latitude': row['latitude'],
-                'longitude': row['longitude'],
-                'location_name': row['location_name'],
-            }
-            if row['category_id']:
-                idea['category'] = {
-                    'id': row['category_id'],
-                    'name': row['category_name'],
-                    'color': row['category_color']
-                }
-            ideas.append(idea)
+        tags_by_idea = _tags_for_ideas(cursor, idea_ids)
+        ideas = [
+            _serialize_idea(
+                row,
+                media_by_idea.get(row['id'], []),
+                tags_by_idea.get(row['id'], []),
+            )
+            for row in ideas_rows
+        ]
 
         # next_before cursor = timestamp of the last row returned, or null if this is the tail.
         next_before = ideas[-1]['timestamp'] if len(ideas) == limit else None
@@ -694,8 +679,11 @@ def _serialize_idea(row, media: list[dict], tags: list[dict]) -> dict:
 
     Before this existed the same block was copy-pasted across eight endpoints,
     so adding one field meant eight identical edits. `row` must carry the
-    columns selected by the standard idea SELECT: the ideas columns plus
-    category_name, category_color, owner_username, and is_shared.
+    ideas columns plus owner_username and is_shared.
+
+    The category join is optional: /ideas/on-this-day builds its rows from a
+    window-function CTE and never joins categories, so a row without
+    category_id simply serializes with category = None.
 
     `tags` is always a list — never None — so no consumer needs a null guard.
     """
@@ -715,7 +703,7 @@ def _serialize_idea(row, media: list[dict], tags: list[dict]) -> dict:
         'longitude': row['longitude'],
         'location_name': row['location_name'],
     }
-    if row['category_id']:
+    if 'category_id' in row.keys() and row['category_id']:
         idea['category'] = {
             'id': row['category_id'],
             'name': row['category_name'],
@@ -781,30 +769,15 @@ def search_ideas_text():
                     'url': f"/api/flask/uploads/{m['filename']}"
                 })
 
-        ideas = []
-        for row in ideas_rows:
-            idea = {
-                'id': row['id'],
-                'content': row['content'],
-                'timestamp': row['timestamp'],
-                'media_type': row['media_type'] or 'text',
-                'has_media': bool(row['has_media']),
-                'starred': bool(row['starred']),
-                'owner_username': row['owner_username'],
-                'is_shared': bool(row['is_shared']),
-                'category': None,
-                'media': media_by_idea.get(row['id'], []),
-                'latitude': row['latitude'],
-                'longitude': row['longitude'],
-                'location_name': row['location_name'],
-            }
-            if row['category_id']:
-                idea['category'] = {
-                    'id': row['category_id'],
-                    'name': row['category_name'],
-                    'color': row['category_color']
-                }
-            ideas.append(idea)
+        tags_by_idea = _tags_for_ideas(cursor, idea_ids)
+        ideas = [
+            _serialize_idea(
+                row,
+                media_by_idea.get(row['id'], []),
+                tags_by_idea.get(row['id'], []),
+            )
+            for row in ideas_rows
+        ]
 
         cursor.execute(
             'SELECT COUNT(*) FROM ideas_fts JOIN ideas i ON i.id = ideas_fts.rowid '
@@ -890,30 +863,15 @@ def ideas_by_date():
                 'file_size': m['file_size'],
                 'url': f"/api/flask/uploads/{m['filename']}",
             })
-    ideas = []
-    for row in rows:
-        idea = {
-            'id': row['id'],
-            'content': row['content'],
-            'timestamp': row['timestamp'],
-            'media_type': row['media_type'] or 'text',
-            'has_media': bool(row['has_media']),
-            'starred': bool(row['starred']),
-            'owner_username': row['owner_username'],
-            'is_shared': bool(row['is_shared']),
-            'category': None,
-            'media': media_by_idea.get(row['id'], []),
-            'latitude': row['latitude'],
-            'longitude': row['longitude'],
-            'location_name': row['location_name'],
-        }
-        if row['category_id']:
-            idea['category'] = {
-                'id': row['category_id'],
-                'name': row['category_name'],
-                'color': row['category_color'],
-            }
-        ideas.append(idea)
+    tags_by_idea = _tags_for_ideas(cursor, idea_ids)
+    ideas = [
+        _serialize_idea(
+            row,
+            media_by_idea.get(row['id'], []),
+            tags_by_idea.get(row['id'], []),
+        )
+        for row in rows
+    ]
     conn.close()
     return jsonify({'ideas': ideas}), 200
 
@@ -985,24 +943,9 @@ def random_idea():
             }
             for m in cursor.fetchall()
         ]
+        tags = _tags_for_ideas(cursor, [row['id']]).get(row['id'], [])
         conn.close()
-        return jsonify({
-            'idea': {
-                'id': row['id'],
-                'content': row['content'],
-                'timestamp': row['timestamp'],
-                'media_type': row['media_type'] or 'text',
-                'has_media': bool(row['has_media']),
-                'starred': bool(row['starred']),
-                'owner_username': row['owner_username'],
-                'is_shared': bool(row['is_shared']),
-                'category': None,
-                'media': media,
-                'latitude': row['latitude'],
-                'longitude': row['longitude'],
-                'location_name': row['location_name'],
-            }
-        }), 200
+        return jsonify({'idea': _serialize_idea(row, media, tags)}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -1093,22 +1036,15 @@ def on_this_day():
                     'url': f"/api/flask/uploads/{m['filename']}",
                 })
 
+        # These queries don't join categories, so every idea here serializes
+        # with category = None — the same as the hand-built dict this replaced.
+        tags_by_idea = _tags_for_ideas(cursor, ids)
         ideas = [
-            {
-                'id': r['id'],
-                'content': r['content'],
-                'timestamp': r['timestamp'],
-                'media_type': r['media_type'] or 'text',
-                'has_media': bool(r['has_media']),
-                'starred': bool(r['starred']),
-                'owner_username': r['owner_username'],
-                'is_shared': bool(r['is_shared']),
-                'category': None,
-                'media': media_by_idea.get(r['id'], []),
-                'latitude': r['latitude'],
-                'longitude': r['longitude'],
-                'location_name': r['location_name'],
-            }
+            _serialize_idea(
+                r,
+                media_by_idea.get(r['id'], []),
+                tags_by_idea.get(r['id'], []),
+            )
             for r in rows
         ]
         conn.close()
@@ -1163,30 +1099,17 @@ def starred_ideas():
                     'url': f"/api/flask/uploads/{m['filename']}",
                 })
 
-        ideas = []
-        for row in rows:
-            idea = {
-                'id': row['id'],
-                'content': row['content'],
-                'timestamp': row['timestamp'],
-                'media_type': row['media_type'] or 'text',
-                'has_media': bool(row['has_media']),
-                'starred': True,
-                'owner_username': row['owner_username'],
-                'is_shared': bool(row['is_shared']),
-                'category': None,
-                'media': media_by_idea.get(row['id'], []),
-                'latitude': row['latitude'],
-                'longitude': row['longitude'],
-                'location_name': row['location_name'],
-            }
-            if row['category_id']:
-                idea['category'] = {
-                    'id': row['category_id'],
-                    'name': row['category_name'],
-                    'color': row['category_color'],
-                }
-            ideas.append(idea)
+        # The query already filters on i.starred = 1, so the serializer's
+        # bool(row['starred']) is True for every row here.
+        tags_by_idea = _tags_for_ideas(cursor, ids)
+        ideas = [
+            _serialize_idea(
+                row,
+                media_by_idea.get(row['id'], []),
+                tags_by_idea.get(row['id'], []),
+            )
+            for row in rows
+        ]
 
         conn.close()
         return jsonify({'ideas': ideas}), 200
@@ -1570,22 +1493,9 @@ def get_idea(idea_id):
             'url': f"/api/flask/uploads/{m['filename']}"
         } for m in cursor.fetchall()]
 
+        tags = _tags_for_ideas(cursor, [idea_id]).get(idea_id, [])
         conn.close()
-        return jsonify({
-            'id': row['id'],
-            'content': row['content'],
-            'timestamp': row['timestamp'],
-            'media_type': row['media_type'] or 'text',
-            'has_media': bool(row['has_media']),
-            'starred': bool(row['starred']),
-            'owner_username': row['owner_username'],
-            'is_shared': bool(row['is_shared']),
-            'category': {'id': row['category_id'], 'name': row['category_name'], 'color': row['category_color']} if row['category_id'] else None,
-            'media': media,
-            'latitude': row['latitude'],
-            'longitude': row['longitude'],
-            'location_name': row['location_name'],
-        }), 200
+        return jsonify(_serialize_idea(row, media, tags)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -1874,32 +1784,18 @@ def semantic_search():
             'file_size': m['file_size'],
             'url': f"/api/flask/uploads/{m['filename']}"
         })
+
+    tags_by_idea = _tags_for_ideas(cursor, top_ids)
     conn.close()
 
     by_id = {}
     for row in rows:
-        item = {
-            'id': row['id'],
-            'content': row['content'],
-            'timestamp': row['timestamp'],
-            'media_type': row['media_type'] or 'text',
-            'has_media': bool(row['has_media']),
-            'starred': bool(row['starred']),
-            'owner_username': row['owner_username'],
-            'is_shared': bool(row['is_shared']),
-            'category': None,
-            'media': media_by_idea.get(row['id'], []),
-            'latitude': row['latitude'],
-            'longitude': row['longitude'],
-            'location_name': row['location_name'],
-            'similarity': score_by_id[row['id']],
-        }
-        if row['category_id']:
-            item['category'] = {
-                'id': row['category_id'],
-                'name': row['category_name'],
-                'color': row['category_color']
-            }
+        item = _serialize_idea(
+            row,
+            media_by_idea.get(row['id'], []),
+            tags_by_idea.get(row['id'], []),
+        )
+        item['similarity'] = score_by_id[row['id']]
         by_id[row['id']] = item
 
     # Preserve similarity ordering — the IN () query returns rows in rowid order.
