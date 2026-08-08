@@ -540,11 +540,26 @@ def list_ideas():
         if date_from and date_to and date_from > date_to:
             return jsonify({'error': 'Invalid date range.'}), 400
 
+        # Tag filter for the search screen's browse mode. An unparseable or
+        # unknown id yields an empty page rather than an error — a stale filter
+        # in the client should read as "nothing here", not as a failure.
+        try:
+            tag_id = int(request.args['tag_id']) if 'tag_id' in request.args else None
+        except (TypeError, ValueError):
+            tag_id = None
+
         # Build the filter once instead of branching into near-identical queries.
         # `range_*` is the user + date scope, reused for the total count; the
         # cursor is layered on top of it for the page query only.
         range_where = ['i.user_id = ?']
         range_params = [user_id]
+        if tag_id is not None:
+            # EXISTS rather than JOIN: no risk of duplicate rows, and it uses
+            # idx_idea_tags_tag directly.
+            range_where.append(
+                'EXISTS (SELECT 1 FROM idea_tags it WHERE it.idea_id = i.id AND it.tag_id = ?)'
+            )
+            range_params.append(tag_id)
         if date_from:
             range_where.append('i.timestamp >= ?')
             range_params.append(f'{date_from} 00:00:00')
@@ -728,13 +743,29 @@ def search_ideas_text():
             limit = 50
         limit = max(1, min(limit, 100))
 
+        try:
+            tag_id = int(request.args['tag_id']) if 'tag_id' in request.args else None
+        except (TypeError, ValueError):
+            tag_id = None
+
+        # Appended to both the page query and the count so `total` reflects what
+        # the user is actually looking at.
+        tag_clause = ''
+        tag_params: tuple = ()
+        if tag_id is not None:
+            tag_clause = (
+                ' AND EXISTS (SELECT 1 FROM idea_tags it '
+                'WHERE it.idea_id = i.id AND it.tag_id = ?)'
+            )
+            tag_params = (tag_id,)
+
         conn = get_conn()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
         # bm25() returns more-negative scores for better matches, so plain ASC
         # ordering puts the tightest match first.
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
                    i.category_id, i.latitude, i.longitude, i.location_name,
                    c.name as category_name, c.color as category_color,
@@ -745,10 +776,10 @@ def search_ideas_text():
             LEFT JOIN categories c ON i.category_id = c.id
             LEFT JOIN users u ON i.user_id = u.id
             LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-            WHERE ideas_fts MATCH ? AND i.user_id = ?
+            WHERE ideas_fts MATCH ? AND i.user_id = ?{tag_clause}
             ORDER BY bm25(ideas_fts)
             LIMIT ?
-        ''', (match_expr, user_id, limit))
+        ''', (match_expr, user_id, *tag_params, limit))
         ideas_rows = cursor.fetchall()
 
         idea_ids = [row['id'] for row in ideas_rows]
@@ -780,9 +811,9 @@ def search_ideas_text():
         ]
 
         cursor.execute(
-            'SELECT COUNT(*) FROM ideas_fts JOIN ideas i ON i.id = ideas_fts.rowid '
-            'WHERE ideas_fts MATCH ? AND i.user_id = ?',
-            (match_expr, user_id),
+            f'SELECT COUNT(*) FROM ideas_fts JOIN ideas i ON i.id = ideas_fts.rowid '
+            f'WHERE ideas_fts MATCH ? AND i.user_id = ?{tag_clause}',
+            (match_expr, user_id, *tag_params),
         )
         total = cursor.fetchone()[0]
 
@@ -1728,6 +1759,26 @@ def semantic_search():
         except (TypeError, ValueError):
             continue
 
+    # Restrict the candidate set to one tag. Resolved to an id set up front so
+    # the scoring loop below stays a plain membership check against the
+    # in-memory matrix — no extra query per candidate.
+    tag_filter_ids = None
+    if data.get('tag_id') is not None:
+        try:
+            tag_id = int(data['tag_id'])
+        except (TypeError, ValueError):
+            return jsonify({'results': []}), 200
+        conn = get_conn()
+        rows = conn.execute(
+            'SELECT it.idea_id FROM idea_tags it JOIN tags t ON t.id = it.tag_id '
+            'WHERE it.tag_id = ? AND t.user_id = ?',
+            (tag_id, user_id),
+        ).fetchall()
+        conn.close()
+        tag_filter_ids = {r[0] for r in rows}
+        if not tag_filter_ids:
+            return jsonify({'results': []}), 200
+
     matrix, ids, user_ids = _load_embedding_matrix()
     if matrix is None:
         return jsonify({'results': []}), 200
@@ -1753,6 +1804,8 @@ def semantic_search():
         if user_ids[pos] != user_id:
             continue
         if ids[pos] in exclude_ids:
+            continue
+        if tag_filter_ids is not None and ids[pos] not in tag_filter_ids:
             continue
         if float(score) < SEMANTIC_SIMILARITY_FLOOR:
             continue

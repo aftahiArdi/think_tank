@@ -467,3 +467,139 @@ def test_create_idea_with_invalid_tag_id_returns_400_and_saves_nothing(client, m
     res = client.post("/ideas", json={"content": "espresso timer", "tag_ids": [9999]})
     assert res.status_code == 400
     assert query(client, "SELECT id FROM ideas") == []
+
+
+# --- tag-filtered reads -----------------------------------------------------
+
+
+def test_list_ideas_filters_by_tag(client):
+    a, _b = seed_ideas(
+        client,
+        [("tagged one", "2026-03-04 10:00:00"), ("untagged", "2026-03-04 11:00:00")],
+    )
+    tag_id = seed_tag(client, "important")
+    assign(client, a, [tag_id])
+
+    body = client.get(f"/ideas?tag_id={tag_id}").get_json()
+    assert [i["content"] for i in body["ideas"]] == ["tagged one"]
+    assert body["total"] == 1
+
+
+def test_list_ideas_unknown_tag_returns_empty_not_error(client):
+    seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])
+    res = client.get("/ideas?tag_id=9999")
+    assert res.status_code == 200
+    assert res.get_json()["ideas"] == []
+
+
+def test_list_ideas_tag_filter_respects_other_users(client):
+    a = seed_ideas(client, [("theirs", "2026-03-04 10:00:00")], user_id=2)[0]
+    tag_id = seed_tag(client, "shared-name", user_id=2)
+    assign(client, a, [tag_id])
+    body = client.get(f"/ideas?tag_id={tag_id}").get_json()
+    assert body["ideas"] == []
+
+
+def test_list_ideas_tag_filter_paginates(client):
+    ids = seed_ideas(
+        client,
+        [(f"idea {n}", f"2026-03-04 10:{n:02d}:00") for n in range(5)],
+    )
+    tag_id = seed_tag(client, "important")
+    for i in ids:
+        assign(client, i, [tag_id])
+
+    first = client.get(f"/ideas?tag_id={tag_id}&limit=2").get_json()
+    assert len(first["ideas"]) == 2
+    assert first["total"] == 5
+    second = client.get(
+        f"/ideas?tag_id={tag_id}&limit=2&before={first['next_before']}"
+    ).get_json()
+    assert len(second["ideas"]) == 2
+    assert {i["id"] for i in first["ideas"]} & {i["id"] for i in second["ideas"]} == set()
+
+
+def test_text_search_filters_by_tag(client):
+    a, _b = seed_ideas(
+        client,
+        [
+            ("espresso machine timer", "2026-03-04 10:00:00"),
+            ("espresso beans order", "2026-03-04 11:00:00"),
+        ],
+    )
+    tag_id = seed_tag(client, "important")
+    assign(client, a, [tag_id])
+
+    body = client.get(f"/ideas/search?q=espresso&tag_id={tag_id}").get_json()
+    assert [i["content"] for i in body["ideas"]] == ["espresso machine timer"]
+    assert body["total"] == 1
+
+
+def test_text_search_without_tag_is_unfiltered(client):
+    seed_ideas(
+        client,
+        [
+            ("espresso machine timer", "2026-03-04 10:00:00"),
+            ("espresso beans order", "2026-03-04 11:00:00"),
+        ],
+    )
+    body = client.get("/ideas/search?q=espresso").get_json()
+    assert body["total"] == 2
+
+
+def store_embedding(client, idea_id, vec):
+    conn = sqlite3.connect(client._db_path)
+    conn.execute(
+        "UPDATE ideas SET embedding = ? WHERE id = ?",
+        (flask_app._pack_embedding(vec), idea_id),
+    )
+    conn.commit()
+    conn.close()
+    flask_app._invalidate_embedding_cache()
+
+
+def test_semantic_search_filters_by_tag(client, monkeypatch):
+    a, b = seed_ideas(
+        client,
+        [("first", "2026-03-04 10:00:00"), ("second", "2026-03-05 10:00:00")],
+    )
+    # Both sit near the query vector, so only the tag can separate them.
+    store_embedding(client, a, [1.0, 0.0])
+    store_embedding(client, b, [0.98, 0.2])
+    monkeypatch.setattr(flask_app, "_ollama_embed", lambda texts: [[1.0, 0.0]])
+
+    tag_id = seed_tag(client, "important")
+    assign(client, b, [tag_id])
+
+    res = client.post("/search", json={"query": "anything", "tag_id": tag_id})
+    assert [r["id"] for r in res.get_json()["results"]] == [b]
+
+
+def test_semantic_search_with_empty_tag_returns_no_results(client, monkeypatch):
+    a = seed_ideas(client, [("first", "2026-03-04 10:00:00")])[0]
+    store_embedding(client, a, [1.0, 0.0])
+    monkeypatch.setattr(flask_app, "_ollama_embed", lambda texts: [[1.0, 0.0]])
+
+    tag_id = seed_tag(client, "important")
+    res = client.post("/search", json={"query": "anything", "tag_id": tag_id})
+    assert res.status_code == 200
+    assert res.get_json()["results"] == []
+
+
+def test_semantic_search_honors_tag_and_exclude_ids_together(client, monkeypatch):
+    a, b = seed_ideas(
+        client,
+        [("first", "2026-03-04 10:00:00"), ("second", "2026-03-05 10:00:00")],
+    )
+    store_embedding(client, a, [1.0, 0.0])
+    store_embedding(client, b, [0.98, 0.2])
+    monkeypatch.setattr(flask_app, "_ollama_embed", lambda texts: [[1.0, 0.0]])
+
+    tag_id = seed_tag(client, "important")
+    assign(client, a, [tag_id])
+    assign(client, b, [tag_id])
+
+    res = client.post(
+        "/search", json={"query": "anything", "tag_id": tag_id, "exclude_ids": [a]}
+    )
+    assert [r["id"] for r in res.get_json()["results"]] == [b]
