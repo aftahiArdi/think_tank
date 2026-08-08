@@ -378,3 +378,92 @@ def test_delete_other_users_tag_returns_404(client):
     tag_id = seed_tag(client, "theirs", user_id=2)
     assert client.delete(f"/tags/{tag_id}").status_code == 404
     assert len(query(client, "SELECT id FROM tags WHERE id = ?", (tag_id,))) == 1
+
+
+# --- assignment -------------------------------------------------------------
+
+
+def tag_ids_of(client, idea_id):
+    return sorted(
+        r[0] for r in query(
+            client, "SELECT tag_id FROM idea_tags WHERE idea_id = ?", (idea_id,)
+        )
+    )
+
+
+def test_put_tags_sets_the_full_set(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    a = seed_tag(client, "important", sort_order=0)
+    b = seed_tag(client, "music", sort_order=1)
+
+    res = client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [a, b]})
+    assert res.status_code == 200
+    assert [t["name"] for t in res.get_json()["tags"]] == ["important", "music"]
+    assert tag_ids_of(client, idea_id) == sorted([a, b])
+
+
+def test_put_tags_replaces_rather_than_appends(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    a = seed_tag(client, "important")
+    b = seed_tag(client, "music", sort_order=1)
+    client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [a]})
+    client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [b]})
+    assert tag_ids_of(client, idea_id) == [b]
+
+
+def test_put_tags_is_idempotent(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    a = seed_tag(client, "important")
+    client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [a]})
+    client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [a]})
+    assert tag_ids_of(client, idea_id) == [a]
+
+
+def test_put_empty_tag_ids_clears_all_tags(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    a = seed_tag(client, "important")
+    assign(client, idea_id, [a])
+    res = client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": []})
+    assert res.status_code == 200
+    assert res.get_json()["tags"] == []
+    assert tag_ids_of(client, idea_id) == []
+
+
+def test_put_tags_rejects_another_users_tag(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    mine = seed_tag(client, "mine", user_id=1)
+    theirs = seed_tag(client, "theirs", user_id=2)
+
+    res = client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [mine, theirs]})
+    assert res.status_code == 400
+    # Nothing written — the whole request is rejected, not partially applied.
+    assert tag_ids_of(client, idea_id) == []
+
+
+def test_put_tags_rejects_unknown_tag_id(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    res = client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [9999]})
+    assert res.status_code == 400
+
+
+def test_put_tags_on_another_users_idea_returns_404(client):
+    idea_id = seed_ideas(client, [("theirs", "2026-03-04 10:00:00")], user_id=2)[0]
+    a = seed_tag(client, "important")
+    assert client.put(f"/ideas/{idea_id}/tags", json={"tag_ids": [a]}).status_code == 404
+
+
+def test_create_idea_with_tag_ids(client, monkeypatch):
+    # The capture path spawns an embedding thread; stub it so the test doesn't
+    # reach for Ollama.
+    monkeypatch.setattr(flask_app, "_embed_idea_async", lambda *a, **k: None)
+    a = seed_tag(client, "important")
+    res = client.post("/ideas", json={"content": "espresso timer", "tag_ids": [a]})
+    assert res.status_code == 201
+    assert tag_ids_of(client, res.get_json()["id"]) == [a]
+
+
+def test_create_idea_with_invalid_tag_id_returns_400_and_saves_nothing(client, monkeypatch):
+    monkeypatch.setattr(flask_app, "_embed_idea_async", lambda *a, **k: None)
+    res = client.post("/ideas", json={"content": "espresso timer", "tag_ids": [9999]})
+    assert res.status_code == 400
+    assert query(client, "SELECT id FROM ideas") == []

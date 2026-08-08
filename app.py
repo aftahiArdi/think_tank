@@ -1181,6 +1181,15 @@ def create_idea():
     try:
         conn = get_conn()
         cursor = conn.cursor()
+
+        # Validated before the insert so a bad tag id costs nothing — the idea
+        # is never written, matching the "nothing partially applied" rule in
+        # set_idea_tags.
+        tag_ids = _validate_tag_ids(cursor, user_id, data.get('tag_ids'))
+        if tag_ids is None:
+            conn.close()
+            return jsonify({'error': 'Unknown tag.'}), 400
+
         vancouver_time = datetime.now(VANCOUVER_TZ).strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute(
             'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude) '
@@ -1188,6 +1197,11 @@ def create_idea():
             (content, vancouver_time, category_id, user_id, latitude, longitude)
         )
         idea_id = cursor.lastrowid
+        if tag_ids:
+            cursor.executemany(
+                'INSERT INTO idea_tags (idea_id, tag_id) VALUES (?, ?)',
+                [(idea_id, t) for t in tag_ids]
+            )
         conn.commit()
         conn.close()
 
@@ -2833,6 +2847,31 @@ def delete_category(cat_id):
 DEFAULT_TAG_COLOR = '#71717a'
 
 
+def _validate_tag_ids(cursor, user_id: int, raw) -> list[int] | None:
+    """Coerce a client-supplied tag_ids list to ints the user actually owns.
+
+    Returns None when any id is unknown or belongs to someone else — callers
+    turn that into a 400 and write nothing. Rejecting the whole request rather
+    than silently dropping bad ids means a client bug surfaces immediately
+    instead of producing quietly wrong tag sets.
+    """
+    if not raw:
+        return []
+    try:
+        ids = {int(t) for t in raw}
+    except (TypeError, ValueError):
+        return None
+    placeholders = ','.join('?' * len(ids))
+    cursor.execute(
+        f'SELECT id FROM tags WHERE id IN ({placeholders}) AND user_id = ?',
+        (*ids, user_id)
+    )
+    owned = {row[0] for row in cursor.fetchall()}
+    if owned != ids:
+        return None
+    return sorted(ids)
+
+
 @app.route('/tags', methods=['GET'])
 def list_tags():
     user_id = get_user_id()
@@ -2968,6 +3007,51 @@ def delete_tag(tag_id):
         conn.commit()
         conn.close()
         return jsonify({'message': 'Tag deleted.'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/ideas/<int:idea_id>/tags', methods=['PUT'])
+def set_idea_tags(idea_id):
+    """Replace an idea's entire tag set.
+
+    Replace-whole-set rather than add/remove endpoints because the UI is a
+    toggle row that always knows the complete desired state. One idempotent
+    call can't leave the half-applied state two racing toggles would produce.
+    """
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+
+    try:
+        conn = get_conn()
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+
+        cursor.execute(
+            'SELECT id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id)
+        )
+        if cursor.fetchone() is None:
+            conn.close()
+            return jsonify({'error': 'Idea not found.'}), 404
+
+        tag_ids = _validate_tag_ids(cursor, user_id, data.get('tag_ids'))
+        if tag_ids is None:
+            conn.close()
+            return jsonify({'error': 'Unknown tag.'}), 400
+
+        cursor.execute('DELETE FROM idea_tags WHERE idea_id = ?', (idea_id,))
+        if tag_ids:
+            cursor.executemany(
+                'INSERT INTO idea_tags (idea_id, tag_id) VALUES (?, ?)',
+                [(idea_id, t) for t in tag_ids]
+            )
+        conn.commit()
+
+        tags = _tags_for_ideas(cursor, [idea_id]).get(idea_id, [])
+        conn.close()
+        return jsonify({'tags': tags}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
