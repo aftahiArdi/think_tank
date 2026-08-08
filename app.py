@@ -2825,5 +2825,152 @@ def delete_category(cat_id):
         return jsonify({'error': str(e)}), 500
 
 
+# --- Tags ---
+# Tags layer on top of categories: a category is one broad bucket per idea,
+# tags are many labels marking what's important about it. See
+# docs/superpowers/specs/2026-08-07-tags-design.md.
+
+DEFAULT_TAG_COLOR = '#71717a'
+
+
+@app.route('/tags', methods=['GET'])
+def list_tags():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    try:
+        conn = get_conn()
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        # LEFT JOIN so a tag with no ideas still comes back, with a count of 0.
+        cursor.execute('''
+            SELECT t.id, t.name, t.color, t.sort_order,
+                   COUNT(it.idea_id) as idea_count
+            FROM tags t
+            LEFT JOIN idea_tags it ON it.tag_id = t.id
+            WHERE t.user_id = ?
+            GROUP BY t.id
+            ORDER BY t.sort_order, t.id
+        ''', (user_id,))
+        tags = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+        return jsonify({'tags': tags}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/tags', methods=['POST'])
+def create_tag():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()
+    color = (data.get('color') or DEFAULT_TAG_COLOR).strip()
+    if not name:
+        return jsonify({'error': 'Name is required.'}), 400
+
+    try:
+        conn = get_conn()
+        cursor = conn.cursor()
+        cursor.execute('SELECT MAX(sort_order) FROM tags WHERE user_id = ?', (user_id,))
+        max_order = cursor.fetchone()[0]
+        sort_order = 0 if max_order is None else max_order + 1
+        try:
+            cursor.execute(
+                'INSERT INTO tags (name, color, sort_order, user_id) VALUES (?, ?, ?, ?)',
+                (name, color, sort_order, user_id)
+            )
+        except sqlite3.IntegrityError:
+            # UNIQUE(user_id, name) — the only constraint that can fire here.
+            conn.close()
+            return jsonify({'error': 'That tag already exists.'}), 409
+        tag_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+        return jsonify({
+            'id': tag_id,
+            'name': name,
+            'color': color,
+            'sort_order': sort_order,
+            'idea_count': 0,
+        }), 201
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/tags/<int:tag_id>', methods=['PATCH'])
+def update_tag(tag_id):
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+
+    updates = []
+    values = []
+    if 'name' in data:
+        name = (data.get('name') or '').strip()
+        if not name:
+            return jsonify({'error': 'Name is required.'}), 400
+        updates.append('name = ?')
+        values.append(name)
+    if 'color' in data:
+        updates.append('color = ?')
+        values.append((data.get('color') or DEFAULT_TAG_COLOR).strip())
+    if 'sort_order' in data:
+        # Value appended before the clause so a bad int can bail out without
+        # leaving a dangling 'sort_order = ?' in the SQL.
+        try:
+            values.append(int(data['sort_order']))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid sort_order.'}), 400
+        updates.append('sort_order = ?')
+
+    if not updates:
+        return jsonify({'error': 'No fields to update.'}), 400
+
+    try:
+        conn = get_conn()
+        cursor = conn.cursor()
+        values.extend([tag_id, user_id])
+        try:
+            cursor.execute(
+                f"UPDATE tags SET {', '.join(updates)} WHERE id = ? AND user_id = ?",
+                values
+            )
+        except sqlite3.IntegrityError:
+            conn.close()
+            return jsonify({'error': 'That tag already exists.'}), 409
+        if cursor.rowcount == 0:
+            conn.close()
+            return jsonify({'error': 'Tag not found.'}), 404
+        conn.commit()
+        conn.close()
+        return jsonify({'message': 'Tag updated.'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/tags/<int:tag_id>', methods=['DELETE'])
+def delete_tag(tag_id):
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    try:
+        conn = get_conn()
+        cursor = conn.cursor()
+        # ON DELETE CASCADE clears idea_tags. Ideas are never touched — see the
+        # "nothing disappears" principle in CLAUDE.md.
+        cursor.execute('DELETE FROM tags WHERE id = ? AND user_id = ?', (tag_id, user_id))
+        if cursor.rowcount == 0:
+            conn.close()
+            return jsonify({'error': 'Tag not found.'}), 404
+        conn.commit()
+        conn.close()
+        return jsonify({'message': 'Tag deleted.'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=6000)

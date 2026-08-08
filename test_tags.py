@@ -273,3 +273,108 @@ def test_text_search_includes_tags(client):
 
     body = client.get("/ideas/search?q=espresso").get_json()
     assert [t["name"] for t in body["ideas"][0]["tags"]] == ["important"]
+
+
+# --- tag CRUD ---------------------------------------------------------------
+
+
+def test_list_tags_reports_idea_counts(client):
+    a, b = seed_ideas(
+        client, [("one", "2026-03-04 10:00:00"), ("two", "2026-03-04 11:00:00")]
+    )
+    important = seed_tag(client, "important", sort_order=0)
+    music = seed_tag(client, "music", sort_order=1)
+    assign(client, a, [important])
+    assign(client, b, [important])
+
+    body = client.get("/tags").get_json()
+    by_name = {t["name"]: t for t in body["tags"]}
+    assert by_name["important"]["idea_count"] == 2
+    assert by_name["music"]["idea_count"] == 0
+    assert [t["name"] for t in body["tags"]] == ["important", "music"]
+    assert by_name["music"]["id"] == music
+
+
+def test_list_tags_excludes_other_users_tags(client):
+    seed_tag(client, "mine", user_id=1)
+    seed_tag(client, "theirs", user_id=2)
+    body = client.get("/tags").get_json()
+    assert [t["name"] for t in body["tags"]] == ["mine"]
+
+
+def test_create_tag(client):
+    res = client.post("/tags", json={"name": "important", "color": "#f472b6"})
+    assert res.status_code == 201
+    body = res.get_json()
+    assert body["name"] == "important"
+    assert body["color"] == "#f472b6"
+    assert body["idea_count"] == 0
+
+
+def test_create_tag_trims_whitespace(client):
+    client.post("/tags", json={"name": "  important  "})
+    assert [r[0] for r in query(client, "SELECT name FROM tags")] == ["important"]
+
+
+def test_create_tag_rejects_empty_name(client):
+    res = client.post("/tags", json={"name": "   "})
+    assert res.status_code == 400
+    assert query(client, "SELECT id FROM tags") == []
+
+
+def test_create_duplicate_tag_returns_409(client):
+    client.post("/tags", json={"name": "important"})
+    res = client.post("/tags", json={"name": "important"})
+    assert res.status_code == 409
+    assert len(query(client, "SELECT id FROM tags")) == 1
+
+
+def test_create_tag_appends_to_end_of_sort_order(client):
+    seed_tag(client, "first", sort_order=3)
+    res = client.post("/tags", json={"name": "second"})
+    assert res.get_json()["sort_order"] == 4
+
+
+def test_rename_tag(client):
+    tag_id = seed_tag(client, "important")
+    res = client.patch(f"/tags/{tag_id}", json={"name": "urgent"})
+    assert res.status_code == 200
+    assert query(client, "SELECT name FROM tags WHERE id = ?", (tag_id,))[0][0] == "urgent"
+
+
+def test_rename_to_existing_name_returns_409(client):
+    seed_tag(client, "important")
+    other = seed_tag(client, "music", sort_order=1)
+    res = client.patch(f"/tags/{other}", json={"name": "important"})
+    assert res.status_code == 409
+    assert query(client, "SELECT name FROM tags WHERE id = ?", (other,))[0][0] == "music"
+
+
+def test_patch_tag_updates_color_and_sort_order(client):
+    tag_id = seed_tag(client, "important")
+    client.patch(f"/tags/{tag_id}", json={"color": "#34d399", "sort_order": 9})
+    row = query(client, "SELECT color, sort_order FROM tags WHERE id = ?", (tag_id,))[0]
+    assert row == ("#34d399", 9)
+
+
+def test_patch_other_users_tag_returns_404(client):
+    tag_id = seed_tag(client, "theirs", user_id=2)
+    res = client.patch(f"/tags/{tag_id}", json={"name": "mine"})
+    assert res.status_code == 404
+
+
+def test_delete_tag_removes_assignments_not_ideas(client):
+    idea_id = seed_ideas(client, [("espresso timer", "2026-03-04 10:00:00")])[0]
+    tag_id = seed_tag(client, "important")
+    assign(client, idea_id, [tag_id])
+
+    res = client.delete(f"/tags/{tag_id}")
+    assert res.status_code == 200
+    assert query(client, "SELECT idea_id FROM idea_tags") == []
+    assert len(query(client, "SELECT id FROM ideas WHERE id = ?", (idea_id,))) == 1
+
+
+def test_delete_other_users_tag_returns_404(client):
+    tag_id = seed_tag(client, "theirs", user_id=2)
+    assert client.delete(f"/tags/{tag_id}").status_code == 404
+    assert len(query(client, "SELECT id FROM tags WHERE id = ?", (tag_id,))) == 1
