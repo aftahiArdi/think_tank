@@ -2,22 +2,16 @@
 
 import { useState, useRef, useEffect } from "react";
 import useSWR from "swr";
+import dynamic from "next/dynamic";
 import { fetchStarredIdeas } from "@/lib/api";
 import { Header } from "@/components/layout/header";
 import { BottomNav, type TabName } from "@/components/layout/bottom-nav";
 import { IdeaFeed } from "@/components/ideas/idea-feed";
 import { IdeaCard } from "@/components/ideas/idea-card";
 import { CaptureSheet } from "@/components/ideas/capture-sheet";
-import { MoodSheet } from "@/components/mood/mood-sheet";
-import { SketchPad } from "@/components/sketch/sketch-pad";
 import { SearchBar } from "@/components/search/search-bar";
 import { TagChips } from "@/components/tags/tag-chips";
-import { TagManager } from "@/components/tags/tag-manager";
 import { SearchResults } from "@/components/search/search-results";
-import { ThemeSelector } from "@/components/theme/theme-selector";
-import { StatsView } from "@/components/stats/stats-view";
-import { SummariesView } from "@/components/summaries/summaries-view";
-import { FeedView } from "@/components/feed/feed-view";
 import { FeedPostCard } from "@/components/feed/feed-post-card";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { useStarredFeedPosts } from "@/lib/hooks/use-feed";
@@ -25,15 +19,27 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { BiometricToggle } from "@/components/auth/biometric-toggle";
 import { useIdeas } from "@/lib/hooks/use-ideas";
 import { useIdeasRange } from "@/lib/hooks/use-ideas-range";
-import { DateRangeSheet } from "@/components/ideas/date-range-sheet";
 import type { DateRange } from "@/lib/api";
+import { feedViewState } from "@/lib/feed-view-state";
 import { useSearch } from "@/lib/hooks/use-search";
 import { getCurrentUsername } from "@/lib/biometric";
 import { fetchProfile, uploadAvatar } from "@/lib/api";
 import { toast } from "sonner";
 
+// Everything not on screen at launch is split out of the startup bundle and
+// fetched the first time it's opened (sheets, secondary tabs, settings).
+const SketchPad = dynamic(() => import("@/components/sketch/sketch-pad").then((m) => m.SketchPad), { ssr: false });
+const StatsView = dynamic(() => import("@/components/stats/stats-view").then((m) => m.StatsView), { ssr: false });
+const SummariesView = dynamic(() => import("@/components/summaries/summaries-view").then((m) => m.SummariesView), { ssr: false });
+const FeedView = dynamic(() => import("@/components/feed/feed-view").then((m) => m.FeedView), { ssr: false });
+const MoodSheet = dynamic(() => import("@/components/mood/mood-sheet").then((m) => m.MoodSheet), { ssr: false });
+const DateRangeSheet = dynamic(() => import("@/components/ideas/date-range-sheet").then((m) => m.DateRangeSheet), { ssr: false });
+const TagManager = dynamic(() => import("@/components/tags/tag-manager").then((m) => m.TagManager), { ssr: false });
+const ThemeSelector = dynamic(() => import("@/components/theme/theme-selector").then((m) => m.ThemeSelector), { ssr: false });
+
 export function HomeClient() {
-  const [activeTab, setActiveTab] = useState<TabName>("ideas");
+  const [activeTab, setActiveTab] = useState<TabName>(() => feedViewState.tab);
+  useEffect(() => { feedViewState.tab = activeTab; }, [activeTab]);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [autoRecord, setAutoRecord] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -72,7 +78,8 @@ export function HomeClient() {
 
   // Date-range view. `range` is null in the normal Today/All feed; when set, the
   // feed reads from its own server-filtered hook instead of the main one.
-  const [range, setRange] = useState<DateRange | null>(null);
+  const [range, setRange] = useState<DateRange | null>(() => feedViewState.range);
+  useEffect(() => { feedViewState.range = range; }, [range]);
   const [rangeSheetOpen, setRangeSheetOpen] = useState(false);
   const rangeFeed = useIdeasRange(range);
 
@@ -238,7 +245,7 @@ export function HomeClient() {
                       <IdeaCard
                         key={idea.id}
                         idea={idea}
-                        onStar={(starred) => handleStarFromStarredTab(idea.id, starred)}
+                        onStar={handleStarFromStarredTab}
                       />
                     ))}
                   </div>

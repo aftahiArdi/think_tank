@@ -48,6 +48,10 @@ Two-layer system:
 
 2. **Face ID lock** (client-side): `BiometricGate` in root layout wraps all pages. Uses WebAuthn to gate the app on each new PWA session. On success, sets `sessionStorage["tt-unlocked"] = "1"` — no server round trip. Clears when PWA is fully closed. The `/login` page also has a fallback password form via `PasswordGate`.
 
+3. **Internal key** (Next.js → Flask): the proxy route adds `X-Internal-Key` (`INTERNAL_API_KEY` in `.env`, passed to both containers). Flask rejects every request without it (`_require_internal_key` in `app.py`), **except** the direct-capture endpoints in `_OPEN_ENDPOINTS` (`/add_note`, `/add_todo`, `/list_todos`, `/complete_todo`, `/delete_todo`, `POST /ideas`, `POST /upload`) that the iOS Shortcut and MCP gateway call on port 6000. `X-Think-Tank-User` alone is no longer enough to read anything.
+
+The cookie is `v2.<username>.<expiry>.<hmac>` (`frontend/lib/auth-token.ts`). Pre-expiry cookies are upgraded in place until 2026-12-15, then rejected. Uploaded media is only served to the idea's owner, or to anyone signed in if the idea is on the shared feed.
+
 Auth is skipped in middleware for: `/login`, `/api/auth/*`, `/api/flask/*`, `/manifest.json`, `/sw.js`, icons.
 
 ## Key files
@@ -66,7 +70,6 @@ frontend/
     login/page.tsx              Login page (Aurora bg + PasswordGate)
     ideas/[id]/page.tsx         Idea detail / edit page
     api/auth/route.ts           POST /api/auth — password login, sets cookie
-    api/auth/biometric/route.ts POST /api/auth/biometric — (legacy, not used in current flow)
     api/flask/[...path]/route.ts Proxy — forwards all /api/flask/* to Flask :6000
   components/
     auth/biometric-gate.tsx     WebAuthn Face ID lock (sessionStorage-based, no network)
@@ -133,3 +136,18 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 - No virtual list in feed — `react-window` is installed but unused; "All" tab renders every idea
 - Images in idea cards not lazy-loaded (`loading="lazy"` missing)
 - Flask proxy in Next.js adds a network hop — could be bypassed for API calls if needed
+
+## Offline capture (outbox)
+
+Text captures never go straight to the network. `lib/outbox-store.ts` writes each one to localStorage first, shows it in the feed as a "waiting to sync" row, and sends it when the server is reachable (on capture, on `online`, when the app becomes visible, and every 20 s while anything is queued). Each capture carries a `client_id`; `POST /ideas` stores a `(user, client_id)` at most once (unique index), so retries can't duplicate, and `captured_at` keeps the real capture time for ideas written offline. Callers that send no `client_id` (MCP gateway, scripts) are unaffected.
+
+`public/sw.js` caches the HTML for `/` plus every JS/CSS chunk it references, and serves that shell only when the network fails or stalls (>4 s), so the PWA opens offline. Media captures (photo/video/voice) still need a connection.
+
+## State machines and verification
+
+State logic lives in pure functions so it can be model-checked: every reachable state is explored and invariants are checked in each (complete search, not sampled tests).
+
+- `frontend/lib/machines/recorder.ts`, `outbox.ts` → `cd frontend && npm run verify`
+- `SummaryJobs` in `app.py` → `.venv/bin/python verify_machines.py`
+
+When changing one of these machines, change the reducer, then re-run its checker. Components only dispatch events and perform the side effects the reducer allows.

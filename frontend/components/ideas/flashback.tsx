@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { Shuffle, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { fetchOnThisDay, fetchRandomIdea } from "@/lib/api";
+import { thumbUrl } from "@/lib/utils/thumb";
 
 // Flashback fetches its content directly from the server so it reaches across the
 // user's entire history — not just whatever the paginated feed currently has loaded.
@@ -48,8 +49,9 @@ function IdeaPreview({ idea, label }: { idea: Idea; label: string }) {
       </p>
       {idea.has_media && idea.media.length > 0 && idea.media[0].media_type !== "video" && (
         <img
-          src={idea.media[0].url}
+          src={thumbUrl(idea.media[0].url, 1080)}
           alt=""
+          decoding="async"
           className="w-full h-32 rounded-lg object-cover mt-2"
         />
       )}

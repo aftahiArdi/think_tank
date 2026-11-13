@@ -6,6 +6,7 @@ import { AvatarCircle } from "./avatar-circle";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
 import type { FeedPost } from "@/lib/types";
+import { thumbUrl } from "@/lib/utils/thumb";
 
 function timeAgo(ts: string): string {
   const now = Date.now();
@@ -121,9 +122,10 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
             {images.map((m) => (
               <img
                 key={m.id}
-                src={m.url}
+                src={thumbUrl(m.url, 240)}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 className="w-20 h-20 rounded-xl object-cover flex-shrink-0"
                 style={{ backgroundColor: m.media_type === "sketch" ? "#111" : "var(--muted)" }}
               />

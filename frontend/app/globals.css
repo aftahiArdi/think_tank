@@ -269,6 +269,17 @@
   html {
     @apply font-sans;
   }
+  /* Native feel: long-pressing a card or control shouldn't pop Safari's link
+     preview / "Open in new tab" sheet or start a text selection. Content on
+     the detail page stays selectable for copying. */
+  a[href^="/ideas/"],
+  button,
+  [role="button"],
+  nav {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
   /* Eliminate 300ms double-tap zoom delay on tappable elements */
   button,
   a,

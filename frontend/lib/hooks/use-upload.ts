@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { uploadFileWithProgress } from "@/lib/api";
-import imageCompression from "browser-image-compression";
 
 const COMPRESSION_OPTIONS = {
   maxWidthOrHeight: 1920,
@@ -26,6 +25,8 @@ export function useUpload() {
           const compressible = file.type.startsWith("image/") &&
             !["image/heic", "image/heif"].includes(file.type.toLowerCase());
           if (compressible) {
+            // Loaded on first upload instead of shipping in the app's startup bundle.
+            const { default: imageCompression } = await import("browser-image-compression");
             const compressed = await imageCompression(file, COMPRESSION_OPTIONS);
             processedFile = new File([compressed], file.name, { type: compressed.type || file.type });
           }

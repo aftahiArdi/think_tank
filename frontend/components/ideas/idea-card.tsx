@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { mutate as globalMutate } from "swr";
 import { Star, Play } from "lucide-react";
@@ -12,11 +11,12 @@ import { LinkPreview } from "@/components/ui/link-preview";
 import { LocationPill } from "@/components/location/location-pill";
 import { formatTime } from "@/lib/utils/dates";
 import { haptics } from "@/lib/haptics";
+import { thumbUrl, preloadImage } from "@/lib/utils/thumb";
 
 interface IdeaCardProps {
   idea: Idea;
   onClick?: () => void;
-  onStar?: (starred: boolean) => void;
+  onStar?: (id: number, starred: boolean) => void;
   highlight?: string[];
 }
 
@@ -129,7 +129,6 @@ export const IdeaCard = memo(function IdeaCard({
   onStar,
   highlight = EMPTY_HIGHLIGHT,
 }: IdeaCardProps) {
-  const router = useRouter();
   const linkedContent = useMemo(
     () => linkify(idea.content, highlight),
     [idea.content, highlight]
@@ -143,7 +142,7 @@ export const IdeaCard = memo(function IdeaCard({
           onClick={(e) => {
             e.stopPropagation();
             haptics.tap();
-            onStar(!idea.starred);
+            onStar(idea.id, !idea.starred);
           }}
           className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-lg"
           style={{ color: idea.starred ? "#facc15" : "var(--muted-foreground)" }}
@@ -192,9 +191,10 @@ export const IdeaCard = memo(function IdeaCard({
                 ) : (
                   <img
                     key={m.id}
-                    src={m.url}
+                    src={thumbUrl(m.url, 240)}
                     alt=""
                     loading="lazy"
+                    decoding="async"
                     className="w-20 h-20 rounded-lg object-cover flex-shrink-0"
                   />
                 )
@@ -231,12 +231,36 @@ export const IdeaCard = memo(function IdeaCard({
             stopPropagation
           />
         </div>
-        <span className="text-xs flex-shrink-0" style={{ color: "var(--muted-foreground)" }}>
-          {formatTime(idea.timestamp)}
+        <span
+          className="text-xs flex-shrink-0"
+          style={{ color: idea.sync === "rejected" ? "#ef4444" : "var(--muted-foreground)" }}
+          title={idea.sync_error}
+        >
+          {idea.sync === "pending"
+            ? `${formatTime(idea.timestamp)} · waiting to sync`
+            : idea.sync === "rejected"
+              ? "Not saved — tap to copy"
+              : formatTime(idea.timestamp)}
         </span>
       </div>
     </div>
   );
+
+  // Still in the offline outbox: there is no server row to open yet. A rejected
+  // capture can be copied out so the text is never trapped.
+  if (idea.sync) {
+    return (
+      <GlowCard
+        onClick={
+          idea.sync === "rejected"
+            ? () => void navigator.clipboard?.writeText(idea.content).catch(() => {})
+            : undefined
+        }
+      >
+        {cardBody}
+      </GlowCard>
+    );
+  }
 
   // Custom onClick (e.g. from SearchResults) — no prefetch needed
   if (onClick) {
@@ -244,8 +268,13 @@ export const IdeaCard = memo(function IdeaCard({
   }
 
   // Seed the detail page's SWR cache with this idea so navigation hydrates instantly — no fetch.
+  // Also start downloading the detail page's larger images during the tap, so
+  // they're usually ready by the time the page renders.
   const primeCache = () => {
     globalMutate(`idea-${idea.id}`, idea, false);
+    for (const m of idea.media) {
+      if (m.media_type === "image" || m.media_type === "sketch") preloadImage(thumbUrl(m.url, 1080));
+    }
   };
 
   // Default: wrap in Link so Next.js prefetches the route chunk when card enters viewport

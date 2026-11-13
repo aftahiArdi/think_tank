@@ -245,7 +245,12 @@ export async function generateDailySummary(force = false, date?: string) {
     await new Promise((r) => setTimeout(r, 4000));
     const current = await fetchDailySummary(pollDate);
     if (current.error) throw new Error(current.error);
+    // A stored summary is not proof the job finished: during a regenerate the
+    // previous one is still there. Only the server's job state says "done".
+    if (current.pending) continue;
     if (current.summary) return current;
+    // Not pending, no error, nothing stored: the job was lost (API restarted).
+    throw new Error("Summary generation was interrupted — try again.");
   }
   throw new Error("Summary is still generating — check back shortly.");
 }

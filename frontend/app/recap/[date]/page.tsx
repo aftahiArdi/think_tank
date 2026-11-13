@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
 import { haptics } from "@/lib/haptics";
 import { toast } from "sonner";
+import { thumbUrl } from "@/lib/utils/thumb";
 
 interface DayStats {
   total: number;
@@ -106,7 +107,7 @@ function MediaGrid({ items }: { items: IdeaMedia[] }) {
               </div>
             </>
           ) : (
-            <img src={m.url} alt="" loading="lazy" className="w-full h-full object-cover" />
+            <img src={thumbUrl(m.url, 1080)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
           )}
         </div>
       ))}

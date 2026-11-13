@@ -1,9 +1,11 @@
 import sqlite3
 import json
+import hmac
 import os
 import random
 import re
 import threading
+import time
 import numpy as np
 import bcrypt as _bcrypt
 from flask import Flask, request, jsonify, send_from_directory
@@ -243,6 +245,15 @@ def init_db():
         cursor.execute("ALTER TABLE ideas ADD COLUMN longitude REAL")
     if "location_name" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN location_name TEXT")
+    if "client_id" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN client_id TEXT")
+    # One idea per (user, client_id): a capture the app retries (offline outbox,
+    # lost response) can reach the server twice but is stored once. Partial index
+    # so ideas without a client_id (Shortcut, MCP, old rows) are unaffected.
+    cursor.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_user_client_id "
+        "ON ideas(user_id, client_id) WHERE client_id IS NOT NULL"
+    )
 
     _ensure_search_schema(cursor)
     _ensure_tags_schema(cursor)
@@ -347,7 +358,81 @@ def get_user_id():
     return user_id
 
 
+# --- Internal key gate ---
+# The X-Think-Tank-User header is only an identity *claim*. It is trusted when the
+# caller also proves it is the Next.js frontend (which verified the login cookie)
+# by sending the shared INTERNAL_API_KEY. Port 6000 is published on the LAN and
+# tailnet, so without this anyone who can reach it could read or delete any
+# user's notes just by naming them.
+INTERNAL_API_KEY = os.environ.get('INTERNAL_API_KEY', '')
+
+# Append-only capture endpoints used by clients that talk to :6000 directly
+# (iOS Shortcut, MCP gateway) plus the legacy todo list. These stay reachable
+# without the key; nothing here can read ideas back.
+_OPEN_ENDPOINTS = frozenset({
+    ('POST', '/add_note'),
+    ('POST', '/add_todo'),
+    ('GET', '/list_todos'),
+    ('POST', '/complete_todo'),
+    ('POST', '/delete_todo'),
+    ('POST', '/ideas'),
+    ('POST', '/upload'),
+})
+
+
+def _has_internal_key() -> bool:
+    provided = request.headers.get('X-Internal-Key', '')
+    return bool(INTERNAL_API_KEY) and hmac.compare_digest(
+        provided.encode(), INTERNAL_API_KEY.encode()
+    )
+
+
+@app.before_request
+def _require_internal_key():
+    if request.endpoint is None:  # unknown path: let Flask answer 404 (health probes rely on it)
+        return None
+    if (request.method, request.path) in _OPEN_ENDPOINTS or _has_internal_key():
+        return None
+    return jsonify({'error': 'Unauthorized'}), 401
+
+
+def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
+    """True when category_id is None or one of this user's own categories."""
+    if category_id is None:
+        return True
+    cursor.execute(
+        'SELECT 1 FROM categories WHERE id = ? AND user_id = ?', (category_id, user_id)
+    )
+    return cursor.fetchone() is not None
+
+
 # --- Auth ---
+
+# Failed logins per username inside a sliding window. In-memory is enough:
+# gunicorn runs a single worker, and a restart clearing it is harmless.
+LOGIN_MAX_FAILURES = 8
+LOGIN_WINDOW_SECONDS = 600
+_login_failures: dict = {}
+_login_lock = threading.Lock()
+
+
+def _login_blocked(username: str) -> bool:
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    with _login_lock:
+        recent = [t for t in _login_failures.get(username, []) if t > cutoff]
+        if recent:
+            _login_failures[username] = recent
+        else:
+            _login_failures.pop(username, None)
+        return len(recent) >= LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(username: str) -> None:
+    with _login_lock:
+        if len(_login_failures) > 10000:  # bound memory under a username spray
+            _login_failures.clear()
+        _login_failures.setdefault(username, []).append(time.monotonic())
+
 
 @app.route('/auth/login', methods=['POST'])
 def login():
@@ -358,6 +443,9 @@ def login():
     if not username or not password:
         return jsonify({'error': 'Missing username or password'}), 400
 
+    if _login_blocked(username):
+        return jsonify({'error': 'Too many attempts. Try again in a few minutes.'}), 429
+
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute('SELECT id, password_hash FROM users WHERE username = ?', (username,))
@@ -365,11 +453,16 @@ def login():
     conn.close()
 
     if not row:
+        _record_login_failure(username)
         return jsonify({'error': 'Invalid credentials'}), 401
 
     user_id, password_hash = row
     if not _bcrypt.checkpw(password.encode(), password_hash.encode()):
+        _record_login_failure(username)
         return jsonify({'error': 'Invalid credentials'}), 401
+
+    with _login_lock:
+        _login_failures.pop(username, None)
 
     return jsonify({'username': username, 'user_id': user_id}), 200
 
@@ -590,7 +683,7 @@ def list_ideas():
             LEFT JOIN users u ON i.user_id = u.id
             LEFT JOIN shared_feed sf ON sf.idea_id = i.id
             WHERE {where_sql}
-            ORDER BY i.timestamp DESC
+            ORDER BY i.timestamp DESC, i.id DESC
             LIMIT ?
         ''', (*params, limit))
         ideas_rows = cursor.fetchall()
@@ -810,10 +903,14 @@ def search_ideas_text():
             for row in ideas_rows
         ]
 
+        # Written as IN (subquery) on purpose. As a plain JOIN the planner walks
+        # every one of the user's ideas and probes the FTS index per row
+        # (80 ms for a rare word, 1.7 s for a one-letter prefix); this form runs
+        # the FTS match once and takes ~2 ms.
         cursor.execute(
-            f'SELECT COUNT(*) FROM ideas_fts JOIN ideas i ON i.id = ideas_fts.rowid '
-            f'WHERE ideas_fts MATCH ? AND i.user_id = ?{tag_clause}',
-            (match_expr, user_id, *tag_params),
+            f'SELECT COUNT(*) FROM ideas i WHERE i.user_id = ? '
+            f'AND i.id IN (SELECT rowid FROM ideas_fts WHERE ideas_fts MATCH ?){tag_clause}',
+            (user_id, match_expr, *tag_params),
         )
         total = cursor.fetchone()[0]
 
@@ -1183,6 +1280,29 @@ def stats_data():
         return jsonify({'error': str(e)}), 500
 
 
+CAPTURED_AT_MAX_AGE_DAYS = 30
+
+
+def _capture_timestamp(captured_at) -> str:
+    """When the thought was captured, as a Vancouver "YYYY-MM-DD HH:MM:SS".
+
+    An idea written offline syncs later; its diary time should be when it was
+    written, not when the phone got signal back. The client's claim is accepted
+    only if it is well-formed, not in the future, and recent. Anything else
+    falls back to now.
+    """
+    now = datetime.now(VANCOUVER_TZ).replace(tzinfo=None)
+    if isinstance(captured_at, str):
+        try:
+            claimed = datetime.strptime(captured_at, "%Y-%m-%d %H:%M:%S")
+            age = (now - claimed).total_seconds()
+            if -300 <= age <= CAPTURED_AT_MAX_AGE_DAYS * 86400:
+                return min(claimed, now).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            pass
+    return now.strftime("%Y-%m-%d %H:%M:%S")
+
+
 @app.route('/ideas', methods=['POST'])
 def create_idea():
     user_id = get_user_id()
@@ -1191,6 +1311,12 @@ def create_idea():
     data = request.get_json()
     content = data.get('content', '')
     category_id = data.get('category_id')
+
+    # Optional idempotency key, sent by the app's outbox. Callers that don't send
+    # one (MCP gateway, scripts) behave exactly as before.
+    client_id = data.get('client_id')
+    if not isinstance(client_id, str) or not (8 <= len(client_id) <= 64):
+        client_id = None
 
     # Optional location. Accept only well-formed floats in valid ranges so we
     # never persist garbage from a misbehaving client. If either axis is
@@ -1220,13 +1346,43 @@ def create_idea():
         if tag_ids is None:
             conn.close()
             return jsonify({'error': 'Unknown tag.'}), 400
+        if not _category_belongs_to(cursor, user_id, category_id):
+            conn.close()
+            return jsonify({'error': 'Unknown category.'}), 400
 
-        vancouver_time = datetime.now(VANCOUVER_TZ).strftime("%Y-%m-%d %H:%M:%S")
-        cursor.execute(
-            'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude) '
-            'VALUES (?, ?, ?, ?, ?, ?)',
-            (content, vancouver_time, category_id, user_id, latitude, longitude)
-        )
+        def _already_saved():
+            cursor.execute(
+                'SELECT id, latitude, longitude, location_name FROM ideas '
+                'WHERE user_id = ? AND client_id = ?', (user_id, client_id))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return jsonify({
+                'id': row[0], 'message': 'Idea saved.', 'duplicate': True,
+                'latitude': row[1], 'longitude': row[2], 'location_name': row[3],
+            }), 200
+
+        if client_id is not None:
+            saved = _already_saved()
+            if saved:
+                conn.close()
+                return saved
+
+        vancouver_time = _capture_timestamp(data.get('captured_at') if client_id else None)
+        try:
+            cursor.execute(
+                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id)
+            )
+        except sqlite3.IntegrityError:
+            # Two copies of the same capture raced; the unique index let one in.
+            conn.rollback()
+            saved = _already_saved()
+            conn.close()
+            if saved:
+                return saved
+            raise
         idea_id = cursor.lastrowid
         if tag_ids:
             cursor.executemany(
@@ -1561,6 +1717,9 @@ def update_idea(idea_id):
             updates.append('content = ?')
             values.append(data['content'])
         if 'category_id' in data:
+            if not _category_belongs_to(cursor, user_id, data['category_id']):
+                conn.close()
+                return jsonify({'error': 'Unknown category.'}), 400
             updates.append('category_id = ?')
             values.append(data['category_id'])
 
@@ -1880,6 +2039,10 @@ def upload_file():
 
     if not idea_id:
         return jsonify({'error': 'idea_id is required.'}), 400
+    try:
+        idea_id = int(idea_id)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'idea_id must be an integer.'}), 400
 
     if not file.filename:
         return jsonify({'error': 'Empty filename.'}), 400
@@ -1894,12 +2057,27 @@ def upload_file():
         return jsonify({'error': f'File type not allowed: {content_type or "unknown"}'}), 400
 
     user_id = get_user_id()
-    username = request.headers.get('X-Think-Tank-User', 'unknown').strip().lower()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    # Both the username and idea_id end up in a filesystem path, so take the username
+    # from the DB row (never the raw header) and require the idea to belong to this user.
+    conn = get_conn()
+    row = conn.execute(
+        'SELECT u.username, i.user_id FROM users u LEFT JOIN ideas i ON i.id = ? WHERE u.id = ?',
+        (idea_id, user_id),
+    ).fetchone()
+    conn.close()
+    if not row or row[1] != user_id:
+        return jsonify({'error': 'Idea not found.'}), 404
+    username = row[0]
 
     try:
         sanitized = sanitize_filename(file.filename)
         stored_filename = f"{username}/{idea_id}_{sanitized}"
         filepath = os.path.join('uploads', stored_filename)
+        uploads_root = os.path.realpath('uploads')
+        if not os.path.realpath(filepath).startswith(uploads_root + os.sep):
+            return jsonify({'error': 'Invalid upload path.'}), 400
 
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         file.save(filepath)
@@ -1942,13 +2120,17 @@ def upload_file():
         conn.commit()
         conn.close()
 
+        if media_type in ('image', 'sketch'):
+            warm_thumbs(stored_filename)
+
         return jsonify({
             'id': media_id,
             'filename': stored_filename,
             'url': f'/api/flask/uploads/{stored_filename}'
         }), 201
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        app.logger.exception('upload failed')
+        return jsonify({'error': 'Upload failed.'}), 500
 
 
 @app.route('/transcribe', methods=['POST'])
@@ -2019,11 +2201,77 @@ def transcribe_audio():
     return jsonify({'id': idea_id, 'content': new_content, 'transcription': text}), 200
 
 
-# In-memory job tracker for async daily-summary generation.
-# Key: (user_id, date_str). Value: 'pending' or 'error:<msg>'.
-# Cleared once the row lands in daily_summaries (or on error read).
-_summary_jobs_lock = threading.Lock()
-_summary_jobs: dict = {}
+# --- Daily-summary job state machine ---
+# One job per (user_id, date_str). States and the only legal transitions:
+#
+#   idle ──start──▶ PENDING ──success──▶ idle     (row written to daily_summaries)
+#                      │
+#                      └────failure──▶ FAILED ──read by GET, or a new start──▶ idle/PENDING
+#
+# "idle" is the absence of an entry. Every transition goes through the three
+# functions below, so a job can never be started twice or left half-recorded.
+SUMMARY_PENDING = 'pending'
+SUMMARY_FAILED = 'failed'
+
+
+class SummaryJobs:
+    """The state machine above, and nothing else: no threads, no I/O. Keeping it
+    free of side effects is what lets verify_machines.py explore every
+    interleaving of requests and workers against this exact class."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jobs: dict = {}  # key -> (state, error_message | None)
+
+    def start(self, key) -> bool:
+        """idle|FAILED -> PENDING. False (no change) if already PENDING: the
+        caller must then NOT launch a worker."""
+        with self._lock:
+            if self._jobs.get(key, (None, None))[0] == SUMMARY_PENDING:
+                return False
+            self._jobs[key] = (SUMMARY_PENDING, None)
+            return True
+
+    def finish(self, key, error: str | None = None) -> None:
+        """PENDING -> idle on success, PENDING -> FAILED when an error is given."""
+        with self._lock:
+            if error is None:
+                self._jobs.pop(key, None)
+            else:
+                self._jobs[key] = (SUMMARY_FAILED, error)
+
+    def poll(self, key) -> tuple:
+        """(state, error) for the client. Reading FAILED consumes it
+        (FAILED -> idle) so an error is reported exactly once."""
+        with self._lock:
+            state, error = self._jobs.get(key, (None, None))
+            if state == SUMMARY_FAILED:
+                self._jobs.pop(key, None)
+        return state, error
+
+
+_summary_jobs = SummaryJobs()
+
+
+def _start_summary_job(user_id, date_str, prompt, model, idea_count) -> bool:
+    """Launch the worker iff the machine allows it. Returns False (and does
+    nothing) if a job for this user and date is already running."""
+    if not _summary_jobs.start((user_id, date_str)):
+        return False
+    threading.Thread(
+        target=_run_summary_job,
+        args=(user_id, date_str, prompt, model, idea_count),
+        daemon=True,
+    ).start()
+    return True
+
+
+def _finish_summary_job(key, error: str | None = None) -> None:
+    _summary_jobs.finish(key, error)
+
+
+def _poll_summary_job(key) -> tuple:
+    return _summary_jobs.poll(key)
 
 
 def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
@@ -2060,11 +2308,11 @@ def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
 
 
 def _run_summary_job(user_id, date_str, prompt, model, idea_count):
+    key = (user_id, date_str)
     try:
         summary = _ollama_chat(prompt, model)
         if not summary:
-            with _summary_jobs_lock:
-                _summary_jobs[(user_id, date_str)] = 'error:Empty summary.'
+            _finish_summary_job(key, 'Empty summary.')
             return
         conn = get_conn()
         try:
@@ -2077,11 +2325,9 @@ def _run_summary_job(user_id, date_str, prompt, model, idea_count):
             conn.commit()
         finally:
             conn.close()
-        with _summary_jobs_lock:
-            _summary_jobs.pop((user_id, date_str), None)
+        _finish_summary_job(key)
     except Exception as e:
-        with _summary_jobs_lock:
-            _summary_jobs[(user_id, date_str)] = f'error:{e}'
+        _finish_summary_job(key, str(e))
 
 
 def _ollama_chat(prompt: str, model: str) -> str:
@@ -2176,9 +2422,12 @@ def _embed_idea_async(idea_id: int, content: str):
         vector = _ollama_embed([text])[0]
         conn = get_conn()
         cursor = conn.cursor()
+        # `AND content = ?`: if the idea was edited again while Ollama was busy,
+        # this vector is already stale. Drop it; the newer edit's thread wins
+        # regardless of which one finishes last.
         cursor.execute(
-            'UPDATE ideas SET embedding = ? WHERE id = ?',
-            (_pack_embedding(vector), idea_id),
+            'UPDATE ideas SET embedding = ? WHERE id = ? AND content = ?',
+            (_pack_embedding(vector), idea_id, content),
         )
         conn.commit()
         conn.close()
@@ -2247,12 +2496,7 @@ def _auto_generate_summaries():
                     mood_lines.append(f"- [{time_part}] {level}{descriptor}")
                 moods_blob = '\n'.join(mood_lines)
                 prompt = _build_summary_prompt(ideas_blob, moods_blob)
-                t = threading.Thread(
-                    target=_run_summary_job,
-                    args=(uid, date_str, prompt, model, len(rows)),
-                    daemon=True,
-                )
-                t.start()
+                _start_summary_job(uid, date_str, prompt, model, len(rows))
             conn.close()
         except Exception as e:
             print(f"[auto-summary] Error: {e}")
@@ -2330,19 +2574,8 @@ def daily_summary():
     # Fire-and-forget: Ollama on CPU can take 30-120s, which exceeds the
     # gunicorn worker timeout. Run in a daemon thread and let the client poll
     # GET /summary/daily until the row appears.
-    key = (user_id, date_str)
-    with _summary_jobs_lock:
-        already_pending = _summary_jobs.get(key) == 'pending'
-        if not already_pending:
-            _summary_jobs[key] = 'pending'
-
-    if not already_pending:
-        t = threading.Thread(
-            target=_run_summary_job,
-            args=(user_id, date_str, prompt, model, len(rows)),
-            daemon=True,
-        )
-        t.start()
+    # No-op if one is already running for this date; either way the client polls.
+    _start_summary_job(user_id, date_str, prompt, model, len(rows))
 
     return jsonify({
         'date': date_str,
@@ -2389,29 +2622,132 @@ def daily_summary_get():
     )
     row = cursor.fetchone()
     conn.close()
+
+    # Job state is reported alongside any stored summary. During a regenerate the
+    # previous summary still exists, so "a row is present" does not mean "done":
+    # the client must keep polling while `pending` is true.
+    state, error = _poll_summary_job((user_id, date_str))
+    body = {'date': date_str, 'summary': None}
     if row:
-        return jsonify({
-            'date': date_str,
+        body.update({
             'summary': row['content'],
             'idea_count': row['idea_count'],
             'created_at': row['created_at'],
             'cached': True,
-        }), 200
+        })
+    if state == SUMMARY_PENDING:
+        body['pending'] = True
+    elif state == SUMMARY_FAILED:
+        body['error'] = error
+    return jsonify(body), 200
 
-    key = (user_id, date_str)
-    with _summary_jobs_lock:
-        job = _summary_jobs.get(key)
-        if job and job.startswith('error:'):
-            _summary_jobs.pop(key, None)
-            return jsonify({'date': date_str, 'summary': None, 'error': job[6:]}), 200
-    if job == 'pending':
-        return jsonify({'date': date_str, 'summary': None, 'pending': True}), 200
-    return jsonify({'date': date_str, 'summary': None}), 200
+
+def _can_view_upload(filename: str) -> bool:
+    """Avatars are visible to every signed-in user. Any other file must be
+    attached to an idea the caller owns, or one that is on the shared feed."""
+    if filename.startswith('avatars/'):
+        return True
+    user_id = get_user_id()
+    if user_id is None:
+        return False
+    conn = get_conn()
+    row = conn.execute(
+        '''SELECT 1 FROM idea_media m
+           JOIN ideas i ON i.id = m.idea_id
+           LEFT JOIN shared_feed sf ON sf.idea_id = i.id
+           WHERE m.filename = ? AND (i.user_id = ? OR sf.id IS NOT NULL)
+           LIMIT 1''',
+        (filename, user_id),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+@app.after_request
+def _harden_upload_responses(response):
+    # Uploaded files keep the name the client gave them, so one could be HTML or
+    # SVG. nosniff + a sandbox CSP stop it running script on the app's origin if
+    # opened directly; images/video/audio embedded in pages are unaffected.
+    if request.path.startswith('/uploads/'):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+    return response
 
 
 @app.route('/uploads/<path:filename>')
 def serve_upload(filename):
+    if not _can_view_upload(filename):
+        return jsonify({'error': 'Not found'}), 404
     return send_from_directory('uploads', filename)
+
+
+# --- Thumbnails ---
+# Cards show images at 80px and the detail page at phone width, but uploads are
+# full-resolution phone photos (~650 KB avg). Serve resized WebP copies instead,
+# generated once and cached on disk next to the originals.
+THUMB_WIDTHS = (240, 1080)
+THUMB_DIR = os.path.join('uploads', '.thumbs')
+_THUMB_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
+_thumb_lock = threading.Lock()
+
+
+def _thumb_path(filename, width):
+    return os.path.join(THUMB_DIR, str(width), filename + '.webp')
+
+
+def _make_thumb(filename, width):
+    """Create the thumbnail if missing. Returns its path, or None if the source
+    can't be thumbnailed (unknown format, missing file) — callers fall back to
+    the original."""
+    from PIL import Image, ImageOps
+    from werkzeug.utils import safe_join
+
+    if width not in THUMB_WIDTHS or not filename.lower().endswith(_THUMB_EXTS):
+        return None
+    src = safe_join('uploads', filename)
+    if not src or not os.path.isfile(src):
+        return None
+    dest = _thumb_path(filename, width)
+    if os.path.isfile(dest):
+        return dest
+    with _thumb_lock:  # one conversion at a time keeps the 4 gunicorn threads responsive
+        if os.path.isfile(dest):
+            return dest
+        try:
+            with Image.open(src) as im:
+                im = ImageOps.exif_transpose(im)  # phone photos store rotation in EXIF
+                if im.mode not in ('RGB', 'RGBA'):
+                    im = im.convert('RGBA' if 'A' in im.getbands() else 'RGB')
+                if im.width > width:
+                    im.thumbnail((width, width * 4), Image.LANCZOS)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                tmp = dest + '.tmp'
+                im.save(tmp, 'WEBP', quality=78, method=4)
+                os.replace(tmp, dest)  # atomic: readers never see a half-written file
+            return dest
+        except Exception:
+            return None
+
+
+def warm_thumbs(filename):
+    """Pre-generate every size in the background right after an upload, so the
+    first view never waits on a resize."""
+    def run():
+        for w in THUMB_WIDTHS:
+            _make_thumb(filename, w)
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.route('/uploads/thumb/<int:width>/<path:filename>')
+def serve_thumb(width, filename):
+    if not _can_view_upload(filename):
+        return jsonify({'error': 'Not found'}), 404
+    path = _make_thumb(filename, width)
+    if not path:
+        return send_from_directory('uploads', filename)
+    return send_from_directory(
+        os.path.dirname(path), os.path.basename(path), mimetype='image/webp', max_age=31536000,
+    )
 
 
 # --- Feed API ---

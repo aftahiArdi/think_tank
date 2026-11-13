@@ -9,12 +9,15 @@ import { TagChips } from "@/components/tags/tag-chips";
 import { ShareConfirmSheet } from "@/components/feed/share-confirm-sheet";
 import { getCurrentUsername } from "@/lib/biometric";
 import { mutate as globalMutate } from "swr";
+import { patchFeedIdea, removeFeedIdea } from "@/lib/hooks/use-ideas";
+import { useSwipeBack } from "@/lib/hooks/use-swipe-back";
 import { formatDate, formatTime } from "@/lib/utils/dates";
 import type { Idea } from "@/lib/types";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
 import { toast } from "sonner";
+import { thumbUrl } from "@/lib/utils/thumb";
 
 function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -98,7 +101,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
     setStarring(true);
     try {
       await starIdea(idea.id, !idea.starred);
-      globalMutate("ideas").catch(() => {});
+      patchFeedIdea(idea.id, { starred: !idea.starred }).catch(() => {});
       globalMutate(`idea-${ideaId}`).catch(() => {});
     } catch {
       toast.error("Failed to update star.");
@@ -112,7 +115,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
     setDeleting(true);
     try {
       await deleteIdea(idea.id);
-      globalMutate("ideas").catch(() => {});
+      removeFeedIdea(idea.id).catch(() => {});
       router.back();
     } catch {
       toast.error("Failed to delete idea.");
@@ -144,8 +147,11 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
     }
   };
 
+  // Drag from the left edge to go back, like a native iOS navigation stack.
+  const swipeRef = useSwipeBack<HTMLDivElement>(() => router.back());
+
   return (
-    <div className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
+    <div ref={swipeRef} className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
       {/* Header */}
       <header
         className="sticky top-0 z-40 flex items-center justify-between px-4"
@@ -288,9 +294,11 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               // dropped so the row falls back to the server's last known set.
               setTagOverride(ids);
               setIdeaTags(ideaId, ids)
-                .then(() => {
-                  globalMutate(`idea-${ideaId}`);
-                  globalMutate("ideas");
+                .then(async () => {
+                  // Refresh this idea, then patch just its tags into the feed
+                  // instead of refetching the whole list.
+                  const fresh = await globalMutate<Idea>(`idea-${ideaId}`);
+                  if (fresh) patchFeedIdea(ideaId, { tags: fresh.tags });
                 })
                 .catch(() => {
                   setTagOverride(null);
@@ -330,8 +338,9 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
                     style={{ border: "1px solid var(--border)" }}
                   >
                     <img
-                      src={m.url}
+                      src={thumbUrl(m.url, 1080)}
                       alt=""
+                      decoding="async"
                       className="w-full object-contain"
                       style={{
                         backgroundColor: m.media_type === "sketch" ? "#111" : "var(--card)",

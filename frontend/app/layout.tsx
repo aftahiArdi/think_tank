@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { BiometricGate } from "@/components/auth/biometric-gate";
+import { SyncStatus } from "@/components/layout/sync-status";
 import { Providers } from "@/components/providers";
 import { Toaster } from "sonner";
 
@@ -49,6 +50,7 @@ export default function RootLayout({
             <BiometricGate>
               {children}
             </BiometricGate>
+            <SyncStatus />
           </Providers>
           <Toaster />
         </ThemeProvider>

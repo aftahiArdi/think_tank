@@ -35,6 +35,7 @@ def client(tmp_path, monkeypatch):
             latitude REAL,
             longitude REAL,
             location_name TEXT,
+            client_id TEXT,
             user_id INTEGER NOT NULL DEFAULT 1
         )"""
     )

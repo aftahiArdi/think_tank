@@ -1,39 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const SECRET = process.env.COOKIE_SECRET || "default-secret-change-me";
-
-/**
- * Verify the auth cookie and extract the username.
- * Cookie format: "<username>.<hmac_hex_of_username>"
- * Returns the username if valid, null otherwise.
- */
-async function verifyToken(token: string): Promise<string | null> {
-  const lastDot = token.lastIndexOf(".");
-  if (lastDot < 1) return null;
-
-  const username = token.slice(0, lastDot);
-  const sig = token.slice(lastDot + 1);
-
-  if (!username) return null;
-
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(username));
-  const expected = Array.from(new Uint8Array(signature))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  if (expected !== sig) return null;
-  // Reject old cookie format (timestamp-based — all digits)
-  if (/^\d+$/.test(username)) return null;
-  return username;
-}
+import {
+  AUTH_COOKIE,
+  cookieOptions,
+  issueToken,
+  requestIsHttps,
+  verifyToken,
+} from "@/lib/auth-token";
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -50,20 +22,37 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get("think_tank_auth");
-  const username = token ? await verifyToken(token.value) : null;
+  const token = request.cookies.get(AUTH_COOKIE);
+  const verified = token ? await verifyToken(token.value) : null;
 
-  if (!username) {
+  if (!verified) {
+    // API callers get a status they can act on, not a redirect to an HTML page.
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // Inject username into request headers — readable by /api/flask/[...path]/route.ts
+  // Inject username into request headers — readable by /api/flask/[...path]/route.ts.
+  // set() replaces anything the client sent under this name, and the internal
+  // key header is dropped so a browser can never supply either itself.
   const requestHeaders = new Headers(request.headers);
-  requestHeaders.set("x-think-tank-user", username);
+  requestHeaders.set("x-think-tank-user", verified.username);
+  requestHeaders.delete("x-internal-key");
 
-  return NextResponse.next({
+  const response = NextResponse.next({
     request: { headers: requestHeaders },
   });
+
+  if (verified.needsUpgrade) {
+    // Legacy cookie (no expiry) → swap for a v2 one without logging the user out.
+    response.cookies.set(
+      AUTH_COOKIE,
+      await issueToken(verified.username),
+      cookieOptions(requestIsHttps(request.headers, request.nextUrl), true),
+    );
+  }
+  return response;
 }
 
 export const config = {

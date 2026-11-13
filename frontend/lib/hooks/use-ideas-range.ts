@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import useSWR from "swr";
 import { fetchIdeas, starIdea as apiStarIdea, type DateRange } from "@/lib/api";
 import type { Idea } from "@/lib/types";
+import { patchFeedIdea } from "@/lib/hooks/use-ideas";
 
 const PAGE_SIZE = 50;
 
@@ -66,24 +67,24 @@ export function useIdeasRange(range: DateRange | null) {
     return mutate();
   }, [mutate]);
 
+  // Functional updates keep this callback stable (memoized cards) and safe
+  // against concurrent writes. Also patches the main feed so both views agree.
   const starIdea = useCallback(
     async (id: number, starred: boolean) => {
-      const patchedPage1 = page1.map((i) => (i.id === id ? { ...i, starred } : i));
-      setOlderPages((prev) => prev.map((i) => (i.id === id ? { ...i, starred } : i)));
-      const cursor = data?.next_before ?? null;
-      await mutate(
-        async () => {
-          await apiStarIdea(id, starred);
-          return { ideas: patchedPage1, next_before: cursor, total: data?.total };
-        },
-        {
-          optimisticData: { ideas: patchedPage1, next_before: cursor, total: data?.total },
-          rollbackOnError: true,
-          revalidate: false,
-        },
-      );
+      const apply = (value: boolean) => {
+        const patch = (list: Idea[]) => list.map((i) => (i.id === id ? { ...i, starred: value } : i));
+        setOlderPages(patch);
+        mutate((cur) => cur && { ...cur, ideas: patch(cur.ideas) }, { revalidate: false });
+        patchFeedIdea(id, { starred: value });
+      };
+      apply(starred);
+      try {
+        await apiStarIdea(id, starred);
+      } catch {
+        apply(!starred);
+      }
     },
-    [page1, data?.next_before, data?.total, mutate],
+    [mutate],
   );
 
   return {

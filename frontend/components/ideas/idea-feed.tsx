@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useState, useRef, useEffect } from "react";
+import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
 import { RefreshCw } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { IdeaCard } from "./idea-card";
 import { Flashback } from "./flashback";
-import { formatDate } from "@/lib/utils/dates";
+import { formatDate, todayKey as getTodayKey } from "@/lib/utils/dates";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptics } from "@/lib/haptics";
 import type { DateRange } from "@/lib/api";
 import { formatRange } from "@/lib/utils/date-range";
+import { feedViewState } from "@/lib/feed-view-state";
 
 type ViewMode = "today" | "all" | "range";
 type MediaFilter = "all" | "text" | "image" | "sketch" | "video" | "audio";
@@ -44,10 +45,6 @@ const RELEASE_EASE = "cubic-bezier(0.34, 1.56, 0.64, 1)";
 const INITIAL_VISIBLE = 30;
 const PAGE_SIZE = 30;
 
-function getTodayKey() {
-  return new Date().toLocaleDateString("en-CA");
-}
-
 export function IdeaFeed({
   ideas,
   isLoading,
@@ -59,13 +56,22 @@ export function IdeaFeed({
   onRangePickerOpen,
   onRangeClear,
 }: IdeaFeedProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("today");
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
+  // Initial values come from feedViewState so returning from an idea's detail
+  // page lands on the same view instead of resetting to Today.
+  const [viewMode, setViewMode] = useState<ViewMode>(() => feedViewState.viewMode);
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>(() => feedViewState.mediaFilter);
+  useEffect(() => {
+    feedViewState.viewMode = viewMode;
+    feedViewState.mediaFilter = mediaFilter;
+  }, [viewMode, mediaFilter]);
 
   // The applied range is the source of truth for which segment is lit: applying
   // one switches the feed into range mode, clearing it drops back to Today.
+  // Functional so that clearing the range *via* the All button stays on All
+  // (previously this effect stomped it back to Today), and so a remount keeps
+  // whatever mode was restored.
   useEffect(() => {
-    setViewMode(range ? "range" : "today");
+    setViewMode((m) => (range ? "range" : m === "range" ? "today" : m));
   }, [range]);
 
   // Today / All are mutually exclusive with a range — picking either clears it.
@@ -77,7 +83,8 @@ export function IdeaFeed({
   // Progressive rendering — cap how many cards are in the DOM at once.
   // Without this, users with long histories mount 800+ cards on every feed load,
   // which destroys iPhone Safari first-paint time and scroll performance.
-  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const [visibleCount, setVisibleCount] = useState(() => feedViewState.visibleCount ?? INITIAL_VISIBLE);
+  useEffect(() => { feedViewState.visibleCount = visibleCount; }, [visibleCount]);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Pull-to-refresh: native non-passive listener + direct DOM writes.
@@ -216,9 +223,36 @@ export function IdeaFeed({
 
   // Reset visible window whenever the filter set changes so the user lands at the top
   // with a fresh page — otherwise they'd get a stale count against a different list.
+  // Skipped on mount so a restored count (back from an idea) isn't thrown away.
+  const filtersMountedRef = useRef(false);
   useEffect(() => {
+    if (!filtersMountedRef.current) {
+      filtersMountedRef.current = true;
+      return;
+    }
     setVisibleCount(INITIAL_VISIBLE);
   }, [viewMode, mediaFilter, range?.from, range?.to]);
+
+  // Scroll restoration. The offset is captured when a card is tapped (click
+  // capture on the root, below) — not on unmount, because by then the detail
+  // page may already be in the DOM and the browser has clamped scrollY.
+  // Restored before paint once the cards exist, then once more next frame in
+  // case the router applies its own scroll after commit.
+  const hasCards = !isLoading && ideas.length > 0;
+  useLayoutEffect(() => {
+    const y = feedViewState.scrollY;
+    if (y == null || !hasCards) return;
+    feedViewState.scrollY = null;
+    window.scrollTo(0, y);
+    const raf = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(raf);
+  }, [hasCards]);
+  const rememberScroll = (e: React.MouseEvent) => {
+    // Only taps that open an idea — not filter buttons or links inside a card.
+    if ((e.target as Element).closest('a[href^="/ideas/"]')) {
+      feedViewState.scrollY = window.scrollY;
+    }
+  };
 
   const visibleIdeas = useMemo(
     () => filteredIdeas.slice(0, visibleCount),
@@ -227,7 +261,14 @@ export function IdeaFeed({
   // hasMore is true if either: (a) we have in-memory ideas not yet rendered to the DOM, or
   // (b) the server has older pages we haven't fetched yet.
   const hasMoreInMemory = filteredIdeas.length > visibleIdeas.length;
-  const hasMore = hasMoreInMemory || !!serverHasMore;
+  // Today view only needs the server's older pages while the oldest loaded idea
+  // is still from today. Without this the sentinel stayed visible under today's
+  // short list and paged through the user's entire history in the background.
+  const oldestLoaded = ideas[ideas.length - 1];
+  const serverCanHelp =
+    !!serverHasMore &&
+    (viewMode !== "today" || (!!oldestLoaded && oldestLoaded.timestamp.startsWith(todayKey)));
+  const hasMore = hasMoreInMemory || serverCanHelp;
 
   // IntersectionObserver sentinel — either bumps the in-DOM window, or fetches the next
   // server page once the window has caught up. rootMargin "600px" starts loading before
@@ -295,7 +336,7 @@ export function IdeaFeed({
   }
 
   return (
-    <div ref={rootRef} style={{ touchAction: "pan-y" }}>
+    <div ref={rootRef} style={{ touchAction: "pan-y" }} onClickCapture={rememberScroll}>
       {/* Pull-to-refresh indicator — height + rotation driven via refs from the
           native touch listener, so dragging doesn't re-render the whole feed. */}
       <div
@@ -416,7 +457,7 @@ export function IdeaFeed({
                   <IdeaCard
                     key={idea.id}
                     idea={idea}
-                    onStar={onStar ? (starred) => onStar(idea.id, starred) : undefined}
+                    onStar={onStar}
                   />
                 ))}
               </div>

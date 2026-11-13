@@ -1,6 +1,13 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import {
+  REC_INITIAL,
+  recorderCanSave,
+  recorderNext,
+  type RecEvent,
+  type RecState,
+} from "@/lib/machines/recorder";
 import { mutate as globalMutate } from "swr";
 import { useUpload } from "@/lib/hooks/use-upload";
 import { useLocation } from "@/lib/hooks/use-location";
@@ -51,6 +58,8 @@ function formatDuration(seconds: number) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+const DRAFT_KEY = "tt-capture-draft";
+
 export function CaptureSheet({
   open,
   onOpenChange,
@@ -61,10 +70,40 @@ export function CaptureSheet({
   autoRecord,
   onAutoRecordConsumed,
 }: CaptureSheetProps) {
-  const [content, setContent] = useState("");
+  // The text being typed is mirrored to localStorage on every change, so a
+  // half-written thought survives the app being closed or reclaimed by iOS.
+  // It is cleared the moment the idea is handed to the outbox or the server.
+  const [content, setContentState] = useState(() => {
+    try {
+      return (typeof window !== "undefined" && localStorage.getItem(DRAFT_KEY)) || "";
+    } catch {
+      return "";
+    }
+  });
+  const setContent = useCallback((value: string) => {
+    setContentState(value);
+    try {
+      if (value) localStorage.setItem(DRAFT_KEY, value);
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* storage unavailable: the draft just isn't crash-safe */
+    }
+  }, []);
   const [files, setFiles] = useState<FilePreview[]>([]);
   const [saving, setSaving] = useState(false);
-  const [recording, setRecording] = useState(false);
+  // Voice-memo recorder. All state decisions live in the pure reducer in
+  // lib/machines/recorder.ts (model-checked by `npm run verify`); this component
+  // only reports events to it and performs the side effects it allows.
+  const [rec, setRecState] = useState<RecState>(REC_INITIAL);
+  const recRef = useRef<RecState>(REC_INITIAL); // read inside async callbacks
+  const dispatchRec = useCallback((event: RecEvent) => {
+    const prev = recRef.current;
+    const next = recorderNext(prev, event);
+    recRef.current = next;
+    if (next !== prev) setRecState(next);
+    return { prev, next };
+  }, []);
+  const recording = rec.phase === "recording";
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [audioPreview, setAudioPreview] = useState<AudioPreview | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
@@ -167,29 +206,50 @@ export function CaptureSheet({
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      if (save) {
-        mediaRecorderRef.current.stop();
-      } else {
-        mediaRecorderRef.current.ondataavailable = null;
-        mediaRecorderRef.current.onstop = null;
-        mediaRecorderRef.current.stop();
-      }
-    }
+    const recorder = mediaRecorderRef.current;
+    const active = !!recorder && recorder.state !== "inactive";
     // Do NOT stop stream tracks here — stream stays alive for next recording in this session.
-    // The pre-request useEffect above releases the stream when the sheet closes.
-    setRecording(false);
+    // The effect above releases the stream when the sheet closes.
+    if (save && active) {
+      const { prev, next } = dispatchRec({ type: "MIC_TAP" });
+      // recording → finalizing: recorder.onstop builds the preview, then → idle
+      if (prev.phase === "recording" && next.phase === "finalizing") recorder.stop();
+    } else {
+      if (active) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      // Discard. Any mic prompt or preview still pending belongs to this
+      // attempt's epoch and will be ignored by the reducer when it reports in.
+      dispatchRec({ type: "SHEET_CLOSED" });
+    }
     setRecordingSeconds(0);
-  }, []);
+  }, [dispatchRec]);
+
+  const resetPlayback = () => {
+    audioElemRef.current?.pause();
+    audioElemRef.current = null; // next play builds a player for the current memo
+    setAudioPlaying(false);
+  };
 
   const startRecording = async () => {
+    const tap = dispatchRec({ type: "MIC_TAP" });
+    if (!(tap.prev.phase === "idle" && tap.next.phase === "starting")) return;
+    const epoch = tap.next.epoch; // identifies this attempt in every async callback below
     try {
       // Reuse existing stream if still active; otherwise request fresh (e.g. first use or after denial)
       let stream = streamRef.current;
       if (!stream || stream.getTracks().some((t) => t.readyState === "ended")) {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        streamRef.current = stream;
       }
+      const granted = dispatchRec({ type: "MIC_GRANTED", epoch });
+      if (!(granted.prev.phase === "starting" && granted.next.phase === "recording")) {
+        // Sheet was closed (or a newer attempt began) while the prompt was up.
+        if (stream !== streamRef.current) stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
 
       // Pick best supported format
       const mimeType = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"]
@@ -209,34 +269,51 @@ export function CaptureSheet({
         const file = new File([blob], `voice-memo.${ext}`, { type: blob.type });
         const url = URL.createObjectURL(blob);
 
-        // Get duration
-        const audio = new Audio(url);
-        audio.addEventListener("loadedmetadata", () => {
-          setAudioPreview({ file, url, duration: audio.duration });
-        });
+        // finalizing → idle, exactly once, whichever of these fires first.
+        let settled = false;
+        const finish = (duration: number) => {
+          if (settled) return;
+          settled = true;
+          const ready = dispatchRec({ type: "PREVIEW_READY", epoch });
+          if (!(ready.prev.phase === "finalizing" && ready.next.phase === "idle")) {
+            URL.revokeObjectURL(url); // discarded (sheet closed) while finalizing
+            return;
+          }
+          resetPlayback();
+          setAudioPreview((prev) => {
+            if (prev) URL.revokeObjectURL(prev.url);
+            return { file, url, duration: Number.isFinite(duration) ? duration : 0 };
+          });
+        };
 
+        const audio = new Audio(url);
+        audio.addEventListener("loadedmetadata", () => finish(audio.duration));
+        audio.addEventListener("error", () => finish(0));
+        // Some browsers never report metadata for a fresh blob; don't strand the memo.
+        setTimeout(() => finish(0), 1500);
         // Stream stays alive — no getTracks().stop() here
-        setRecording(false);
-        setRecordingSeconds(0);
       };
 
       recorder.start(100);
-      setRecording(true);
 
       timerRef.current = setInterval(() => {
         setRecordingSeconds((s) => s + 1);
       }, 1000);
     } catch {
+      const denied = dispatchRec({ type: "MIC_DENIED", epoch });
+      // The recorder itself failed to start after the mic was granted.
+      if (recRef.current.phase === "recording" && recRef.current.epoch === epoch) {
+        dispatchRec({ type: "SHEET_CLOSED" });
+      } else if (denied.prev === denied.next) {
+        return; // stale attempt: the user has moved on, say nothing
+      }
       toast.error("Microphone access denied");
     }
   };
 
   const handleMicPress = () => {
-    if (recording) {
-      stopRecording(true);
-    } else {
-      startRecording();
-    }
+    if (rec.phase === "recording") stopRecording(true);
+    else void startRecording(); // the reducer ignores the tap unless idle
   };
 
   const removeAudio = () => {
@@ -244,7 +321,7 @@ export function CaptureSheet({
       URL.revokeObjectURL(audioPreview.url);
       setAudioPreview(null);
     }
-    setAudioPlaying(false);
+    resetPlayback();
   };
 
   const togglePlayback = () => {
@@ -302,6 +379,7 @@ export function CaptureSheet({
       files.forEach((f) => URL.revokeObjectURL(f.url));
       setFiles([]);
       setAudioPreview(null);
+      resetPlayback();
       clearSketch();
       onOpenChange(false);
       setSaving(false);
@@ -350,7 +428,7 @@ export function CaptureSheet({
     setFiles((prev) => [...prev, ...previews]);
   };
 
-  const canSave = !saving && !uploading && !recording &&
+  const canSave = !saving && !uploading && recorderCanSave(rec) &&
     (!!content.trim() || files.length > 0 || !!sketchBlob || !!audioPreview);
 
   if (!open) return null;

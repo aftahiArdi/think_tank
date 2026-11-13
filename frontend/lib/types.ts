@@ -37,6 +37,11 @@ export interface Idea {
   latitude: number | null;
   longitude: number | null;
   location_name: string | null;
+  /** Set only on rows that live in the offline outbox, not yet on the server.
+   *  "pending" = will be sent automatically; "rejected" = the server refused it. */
+  sync?: "pending" | "rejected";
+  sync_error?: string;
+  client_id?: string;
 }
 
 export interface FeedPost {

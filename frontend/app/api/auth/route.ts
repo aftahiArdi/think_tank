@@ -1,25 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import http from "node:http";
+import {
+  AUTH_COOKIE,
+  USER_COOKIE,
+  cookieOptions,
+  issueToken,
+  requestIsHttps,
+} from "@/lib/auth-token";
 
-const SECRET = process.env.COOKIE_SECRET || "default-secret-change-me";
 const API_URL = process.env.API_URL || "http://localhost:6000";
-
-async function signUsername(username: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(username));
-  const sigHex = Array.from(new Uint8Array(signature))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return `${username}.${sigHex}`;
-}
 
 function httpPost(url: string, body: string): Promise<{ status: number; data: string }> {
   return new Promise((resolve, reject) => {
@@ -33,6 +23,7 @@ function httpPost(url: string, body: string): Promise<{ status: number; data: st
         headers: {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body),
+          "X-Internal-Key": process.env.INTERNAL_API_KEY || "",
         },
       },
       (res) => {
@@ -63,30 +54,24 @@ export async function POST(request: NextRequest) {
     JSON.stringify({ username, password })
   );
 
+  if (res.status === 429) {
+    return NextResponse.json(
+      { error: "Too many attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
   if (res.status !== 200) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
-  const token = await signUsername(username);
+  const isHttps = requestIsHttps(request.headers, request.nextUrl);
   const jar = await cookies();
 
-  jar.set("think_tank_auth", token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: false,
-    maxAge: 30 * 24 * 60 * 60,
-    path: "/",
-  });
+  jar.set(AUTH_COOKIE, await issueToken(username), cookieOptions(isHttps, true));
 
   // Non-HttpOnly: JS-readable username for client-side biometric key scoping.
   // Not a secret — the real auth token stays HttpOnly.
-  jar.set("think_tank_user", username, {
-    httpOnly: false,
-    sameSite: "lax",
-    secure: false,
-    maxAge: 30 * 24 * 60 * 60,
-    path: "/",
-  });
+  jar.set(USER_COOKIE, username, cookieOptions(isHttps, false));
 
   return NextResponse.json({ success: true });
 }

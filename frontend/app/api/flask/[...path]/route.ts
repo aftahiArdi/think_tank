@@ -1,6 +1,39 @@
 import { NextRequest } from "next/server";
 import http from "node:http";
 import { Readable } from "node:stream";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
+
+const brotli = promisify(zlib.brotliCompress);
+const gzip = promisify(zlib.gzip);
+
+// JSON below this size isn't worth the CPU to compress.
+const COMPRESS_MIN_BYTES = 1024;
+
+/** Compress a buffered JSON/text body for the phone. Feed pages shrink ~4-5x,
+ *  which matters far more over cellular than the ~1 ms it costs here. */
+async function maybeCompress(
+  body: Buffer,
+  acceptEncoding: string,
+  headers: Headers,
+): Promise<Buffer> {
+  if (body.length < COMPRESS_MIN_BYTES || headers.has("content-encoding")) return body;
+  let out: Buffer;
+  if (/\bbr\b/.test(acceptEncoding)) {
+    out = await brotli(body, {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+    });
+    headers.set("content-encoding", "br");
+  } else if (/\bgzip\b/.test(acceptEncoding)) {
+    out = await gzip(body, { level: 6 });
+    headers.set("content-encoding", "gzip");
+  } else {
+    return body;
+  }
+  headers.set("content-length", String(out.length));
+  headers.append("vary", "accept-encoding");
+  return out;
+}
 
 const BINARY_CONTENT_TYPE = /^(image|video|audio)\//;
 
@@ -15,7 +48,12 @@ async function proxy(req: NextRequest) {
 
   // Forward user identity injected by middleware
   const user = req.headers.get("x-think-tank-user");
-  if (user) headers["x-think-tank-user"] = user;
+  if (!user) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  headers["x-think-tank-user"] = user;
+  // Proves to Flask that this request came through the cookie check in proxy.ts.
+  headers["x-internal-key"] = process.env.INTERNAL_API_KEY || "";
 
   const cl = req.headers.get("content-length");
   if (cl) headers["content-length"] = cl;
@@ -25,6 +63,8 @@ async function proxy(req: NextRequest) {
   if (range) headers["range"] = range;
   const ifRange = req.headers.get("if-range");
   if (ifRange) headers["if-range"] = ifRange;
+
+  const acceptEncoding = req.headers.get("accept-encoding") || "";
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && req.body !== null;
 
@@ -48,8 +88,9 @@ async function proxy(req: NextRequest) {
         const contentType = (res.headers["content-type"] as string) || "";
 
         if (BINARY_CONTENT_TYPE.test(contentType)) {
-          // Long-lived cache: uploads are immutable (ideaId-prefixed filenames never reuse)
-          responseHeaders.set("cache-control", "public, max-age=31536000, immutable");
+          // Long-lived cache: uploads are immutable (ideaId-prefixed filenames never reuse).
+          // "private": media is per-user, so only the browser may cache it.
+          responseHeaders.set("cache-control", "private, max-age=31536000, immutable");
           // Remove Next.js RSC vary headers — they fragment the browser media cache
           responseHeaders.delete("vary");
 
@@ -74,12 +115,16 @@ async function proxy(req: NextRequest) {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
           res.on("end", () => {
-            resolve(
-              new Response(new Uint8Array(Buffer.concat(chunks)), {
-                status: res.statusCode || 500,
-                headers: responseHeaders,
-              })
-            );
+            maybeCompress(Buffer.concat(chunks), acceptEncoding, responseHeaders)
+              .then((body) =>
+                resolve(
+                  new Response(new Uint8Array(body), {
+                    status: res.statusCode || 500,
+                    headers: responseHeaders,
+                  })
+                )
+              )
+              .catch(reject);
           });
         }
 

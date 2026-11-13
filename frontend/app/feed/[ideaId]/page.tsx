@@ -13,6 +13,7 @@ import { LinkPreview } from "@/components/ui/link-preview";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { Calendar, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { thumbUrl } from "@/lib/utils/thumb";
 
 export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: string }> }) {
   const { ideaId } = use(params);
@@ -159,8 +160,9 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
                     style={{ border: "1px solid var(--border)" }}
                   >
                     <img
-                      src={m.url}
+                      src={thumbUrl(m.url, 1080)}
                       alt=""
+                      decoding="async"
                       className="w-full object-contain"
                       style={{
                         backgroundColor: m.media_type === "sketch" ? "#111" : "var(--card)",

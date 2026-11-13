@@ -28,3 +28,17 @@ export function groupByDate(ideas: Idea[]): Map<string, Idea[]> {
   }
   return groups;
 }
+
+// Server timestamps are naive "YYYY-MM-DD HH:MM:SS" strings in Vancouver time.
+// Compare against the same clock, not the browser's UTC (toISOString) or local zone.
+const TZ = "America/Vancouver";
+
+/** "YYYY-MM-DD HH:MM:SS" for right now, in the server's timezone. */
+export function nowTimestamp(): string {
+  return new Date().toLocaleString("sv-SE", { timeZone: TZ, hour12: false });
+}
+
+/** "YYYY-MM-DD" for today, in the server's timezone. */
+export function todayKey(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: TZ });
+}

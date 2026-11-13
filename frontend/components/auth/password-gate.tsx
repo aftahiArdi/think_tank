@@ -46,7 +46,11 @@ export function PasswordGate() {
       router.push("/");
       router.refresh();
     } else {
-      setError("Invalid username or password");
+      setError(
+        res.status === 429
+          ? "Too many attempts. Try again in a few minutes."
+          : "Invalid username or password",
+      );
       setPassword("");
     }
     setLoading(false);
