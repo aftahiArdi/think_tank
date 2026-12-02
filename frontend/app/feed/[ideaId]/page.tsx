@@ -88,7 +88,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
       )}
 
       {idea && (
-        <div className="max-w-lg mx-auto px-4 pt-5 space-y-4">
+        <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
 
           {/* Author card */}
           <div

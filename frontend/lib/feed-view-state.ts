@@ -13,7 +13,7 @@ import type { TabName } from "@/components/layout/bottom-nav";
 export const feedViewState: {
   tab: TabName;
   range: DateRange | null;
-  viewMode: "today" | "all" | "range";
+  viewMode: "today" | "all" | "range" | "starred";
   mediaFilter: "all" | "text" | "image" | "sketch" | "video" | "audio";
   visibleCount: number | null;
   /** Scroll offset captured when leaving for an idea; consumed on return. */

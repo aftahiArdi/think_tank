@@ -1,17 +1,68 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ChevronLeft, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import useSWR, { mutate as globalMutate } from "swr";
+import { ChevronLeft, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { haptics } from "@/lib/haptics";
 import { useMoods } from "@/lib/hooks/use-moods";
+import { fetchMoods } from "@/lib/api";
 import { MoodSlider } from "./mood-slider";
 import {
-  MOOD_DESCRIPTORS,
   MOOD_LABELS,
+  MOOD_WORDS,
   colorForValue,
   type MoodValue,
 } from "@/lib/mood";
+
+// Words typed with "+ Your own", per mood level, so they come back next time
+// even before the check-in that used them has synced.
+const CUSTOM_KEY = "tt-mood-words";
+type CustomWords = Record<string, string[]>; // level -> words, newest first
+
+function readCustom(): CustomWords {
+  try {
+    return JSON.parse(localStorage.getItem(CUSTOM_KEY) || "{}") as CustomWords;
+  } catch {
+    return {};
+  }
+}
+
+function rememberCustom(value: number, word: string) {
+  try {
+    const all = readCustom();
+    const k = String(value);
+    all[k] = [word, ...(all[k] || []).filter((w) => w.toLowerCase() !== word.toLowerCase())].slice(0, 12);
+    localStorage.setItem(CUSTOM_KEY, JSON.stringify(all));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function Chip({ word, active, color, onClick }: { word: string; active: boolean; color: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="px-3 py-1.5 rounded-full text-sm font-medium"
+      style={{
+        backgroundColor: active ? color : "transparent",
+        color: active ? "#fff" : "var(--muted-foreground)",
+        border: `1px solid ${active ? color : "var(--border)"}`,
+        transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
+      }}
+    >
+      {word}
+    </button>
+  );
+}
+
+function RowLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: "var(--muted-foreground)" }}>
+      {children}
+    </p>
+  );
+}
 
 interface MoodSheetProps {
   open: boolean;
@@ -24,6 +75,12 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { logMood } = useMoods();
+  const [ownOpen, setOwnOpen] = useState(false);
+  const [ownText, setOwnText] = useState("");
+  const [custom, setCustom] = useState<CustomWords>({});
+  // A year of check-ins (a few KB), only while the sheet is open, so the words
+  // you actually use can float to the front.
+  const { data: year } = useSWR(open ? "moods-365" : null, () => fetchMoods(365));
 
   useEffect(() => {
     if (open) {
@@ -31,6 +88,9 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
       setValue(4);
       setStep("slider");
       setSelectedLabel(null);
+      setOwnOpen(false);
+      setOwnText("");
+      setCustom(readCustom());
     } else {
       document.body.style.overflow = "";
     }
@@ -60,6 +120,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
     haptics.success();
     try {
       await logMood(value, selectedLabel);
+      globalMutate("moods-365").catch(() => {});
       toast.success("Mood logged");
       onOpenChange(false);
     } catch (e) {
@@ -71,9 +132,42 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
     }
   };
 
+  // "Yours": words typed before at this level, then the ones you pick most
+  // here (2+ times in the last year). The energy rows show the rest.
+  const rows = useMemo(() => {
+    const level = value as MoodValue;
+    const counts = new Map<string, number>();
+    for (const m of year?.moods ?? []) {
+      if (m.mood_value === level && m.label) counts.set(m.label, (counts.get(m.label) ?? 0) + 1);
+    }
+    const typed = custom[String(level)] ?? [];
+    const frequent = [...counts.entries()]
+      .filter(([, n]) => n >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .map(([w]) => w);
+    const yours: string[] = [];
+    for (const w of [...frequent, ...typed]) {
+      if (!yours.some((y) => y.toLowerCase() === w.toLowerCase())) yours.push(w);
+    }
+    const mine = yours.slice(0, 8);
+    const taken = new Set(mine.map((w) => w.toLowerCase()));
+    const rest = (ws: string[]) => ws.filter((w) => !taken.has(w.toLowerCase()));
+    return { yours: mine, high: rest(MOOD_WORDS[level].high), low: rest(MOOD_WORDS[level].low) };
+  }, [value, year, custom]);
+
+  const addOwn = () => {
+    const word = ownText.trim().replace(/\s+/g, " ").slice(0, 30);
+    if (!word) return;
+    const nice = word.charAt(0).toUpperCase() + word.slice(1);
+    rememberCustom(value, nice);
+    setCustom(readCustom());
+    setSelectedLabel(nice);
+    setOwnText("");
+    setOwnOpen(false);
+  };
+
   if (!open) return null;
 
-  const descriptors = MOOD_DESCRIPTORS[value as MoodValue];
   const moodColor = colorForValue(value);
   const moodLabel = MOOD_LABELS[value as MoodValue];
 
@@ -202,25 +296,68 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
                 What&apos;s making you feel {moodLabel.toLowerCase()}?
               </p>
 
-              <div className="flex flex-wrap gap-2 mb-8">
-                {descriptors.map((word) => {
-                  const active = word === selectedLabel;
-                  return (
-                    <button
-                      key={word}
-                      onClick={() => setSelectedLabel(active ? null : word)}
-                      className="px-3 py-1.5 rounded-full text-sm font-medium"
-                      style={{
-                        backgroundColor: active ? moodColor : "transparent",
-                        color: active ? "#fff" : "var(--muted-foreground)",
-                        border: `1px solid ${active ? moodColor : "var(--border)"}`,
-                        transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
-                      }}
+              <div className="space-y-4 mb-8">
+                {rows.yours.length > 0 && (
+                  <div>
+                    <RowLabel>Yours</RowLabel>
+                    <div className="flex flex-wrap gap-2">
+                      {rows.yours.map((w) => (
+                        <Chip key={w} word={w} active={w === selectedLabel} color={moodColor}
+                          onClick={() => setSelectedLabel(w === selectedLabel ? null : w)} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {([["Higher energy", rows.high], ["Lower energy", rows.low]] as const).map(([title, words]) =>
+                  words.length > 0 && (
+                    <div key={title}>
+                      <RowLabel>{title}</RowLabel>
+                      <div className="flex flex-wrap gap-2">
+                        {words.map((w) => (
+                          <Chip key={w} word={w} active={w === selectedLabel} color={moodColor}
+                            onClick={() => setSelectedLabel(w === selectedLabel ? null : w)} />
+                        ))}
+                      </div>
+                    </div>
+                  ),
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {selectedLabel && ![...rows.yours, ...rows.high, ...rows.low].includes(selectedLabel) && (
+                    <Chip word={selectedLabel} active color={moodColor} onClick={() => setSelectedLabel(null)} />
+                  )}
+                  {ownOpen ? (
+                    <form
+                      onSubmit={(e) => { e.preventDefault(); addOwn(); }}
+                      className="flex items-center gap-1 rounded-full pl-3 pr-1 py-0.5"
+                      style={{ border: `1px solid ${moodColor}` }}
                     >
-                      {word}
+                      <input
+                        autoFocus
+                        value={ownText}
+                        onChange={(e) => setOwnText(e.target.value)}
+                        onBlur={() => { if (!ownText.trim()) setOwnOpen(false); }}
+                        maxLength={30}
+                        placeholder="Your word"
+                        enterKeyHint="done"
+                        className="bg-transparent text-sm w-32 outline-none py-1"
+                        style={{ color: "var(--foreground)" }}
+                      />
+                      <button type="submit" disabled={!ownText.trim()}
+                        className="px-2.5 py-1 rounded-full text-xs font-semibold disabled:opacity-40"
+                        style={{ backgroundColor: moodColor, color: "#fff" }}>
+                        Add
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      onClick={() => setOwnOpen(true)}
+                      className="px-3 py-1.5 rounded-full text-sm font-medium flex items-center gap-1"
+                      style={{ color: "var(--muted-foreground)", border: "1px dashed var(--border)" }}
+                    >
+                      <Plus size={13} /> Your own
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
 
               <button

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   AUTH_COOKIE,
+  USER_COOKIE,
   cookieOptions,
   issueToken,
   requestIsHttps,
@@ -45,12 +46,11 @@ export async function proxy(request: NextRequest) {
   });
 
   if (verified.needsUpgrade) {
-    // Legacy cookie (no expiry) → swap for a v2 one without logging the user out.
-    response.cookies.set(
-      AUTH_COOKIE,
-      await issueToken(verified.username),
-      cookieOptions(requestIsHttps(request.headers, request.nextUrl), true),
-    );
+    // Legacy cookie, or a day+ old one: renew both cookies so an active user's
+    // session keeps sliding forward and never expires underneath them.
+    const isHttps = requestIsHttps(request.headers, request.nextUrl);
+    response.cookies.set(AUTH_COOKIE, await issueToken(verified.username), cookieOptions(isHttps, true));
+    response.cookies.set(USER_COOKIE, verified.username, cookieOptions(isHttps, false));
   }
   return response;
 }

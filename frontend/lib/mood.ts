@@ -37,12 +37,40 @@ export function colorForValue(v: number): string {
   return MOOD_COLORS[clamped];
 }
 
-export const MOOD_DESCRIPTORS: Record<MoodValue, string[]> = {
-  1: ["Angry", "Anxious", "Disgusted", "Hopeless", "Overwhelmed", "Scared", "Stressed"],
-  2: ["Anxious", "Ashamed", "Disappointed", "Discouraged", "Frustrated", "Guilty", "Lonely", "Sad", "Worried"],
-  3: ["Anxious", "Annoyed", "Drained", "Embarrassed", "Irritated", "Jealous"],
-  4: ["Calm", "Content", "Indifferent", "Surprised"],
-  5: ["Amused", "Hopeful", "Peaceful", "Relieved"],
-  6: ["Brave", "Confident", "Grateful", "Proud", "Satisfied"],
-  7: ["Amazed", "Excited", "Happy", "Joyful", "Passionate"],
+// Words offered after the slider, split by energy (Marc Brackett's Mood Meter):
+// "Anxious" and "Drained" are both unpleasant, but one is wired and one is flat.
+// The original Apple Health words are all kept so past check-ins still match.
+export const MOOD_WORDS: Record<MoodValue, { high: string[]; low: string[] }> = {
+  1: {
+    high: ["Angry", "Anxious", "Panicked", "Scared", "Stressed", "Overwhelmed", "Disgusted"],
+    low: ["Hopeless", "Burnt out", "Numb", "Empty", "Exhausted"],
+  },
+  2: {
+    high: ["Anxious", "Frustrated", "Worried", "Guilty", "Ashamed", "Insecure"],
+    low: ["Sad", "Lonely", "Disappointed", "Discouraged", "Hurt", "Rejected"],
+  },
+  3: {
+    high: ["Anxious", "Annoyed", "Irritated", "Restless", "Scattered", "Distracted", "Uneasy", "Jealous", "Embarrassed"],
+    low: ["Drained", "Tired", "Bored", "Unmotivated", "Flat"],
+  },
+  4: {
+    high: ["Focused", "Curious", "Surprised"],
+    low: ["Calm", "Content", "Indifferent", "Okay", "Pensive", "Unsure"],
+  },
+  5: {
+    high: ["Hopeful", "Interested", "Amused", "Connected"],
+    low: ["Relaxed", "Peaceful", "Relieved", "Rested", "Cozy"],
+  },
+  6: {
+    high: ["Motivated", "Productive", "In flow", "Energized", "Confident", "Proud", "Brave"],
+    low: ["Grateful", "Satisfied"],
+  },
+  7: {
+    high: ["Excited", "Happy", "Joyful", "Inspired", "Elated", "Amazed", "Passionate"],
+    low: ["Loved"],
+  },
 };
+
+export const MOOD_DESCRIPTORS: Record<MoodValue, string[]> = Object.fromEntries(
+  Object.entries(MOOD_WORDS).map(([v, w]) => [v, [...w.high, ...w.low]]),
+) as Record<MoodValue, string[]>;

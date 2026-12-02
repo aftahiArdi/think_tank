@@ -25,6 +25,10 @@ export interface Tag {
 export interface Idea {
   id: number;
   content: string;
+  /** Set when this note was written as a reply to an older note (Rewind). */
+  parent_id?: number | null;
+  /** The reflection prompt this note answers, if it was written to one. */
+  prompt?: string | null;
   timestamp: string;
   media_type: "text" | "image" | "sketch" | "video" | "audio" | "mixed";
   has_media: boolean;

@@ -18,6 +18,7 @@ import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-p
 import { LinkPreview } from "@/components/ui/link-preview";
 import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
+import { IdeaThread } from "@/components/reflect/thread";
 
 function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -210,7 +211,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
       )}
 
       {idea && (
-        <div className="max-w-lg mx-auto px-4 pt-5 space-y-4">
+        <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
 
           {/* Timestamp card */}
           <div
@@ -261,6 +262,12 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               className="px-5 py-4 rounded-2xl"
               style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
             >
+              {idea.prompt && (
+                <p className="text-[13px] italic mb-2.5 pb-2.5"
+                  style={{ color: "var(--muted-foreground)", borderBottom: "1px solid var(--border)" }}>
+                  {idea.prompt}
+                </p>
+              )}
               <p className="text-base leading-relaxed select-text whitespace-pre-wrap"
                 style={{ color: "var(--foreground)" }}>
                 {linkify(idea.content)}
@@ -352,6 +359,8 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               )}
             </div>
           )}
+
+          <IdeaThread ideaId={idea.id} />
 
           {!idea.content && idea.media.length === 0 && (
             <div

@@ -22,13 +22,18 @@ export function useUpload() {
           let processedFile = file;
 
           // Compress images client-side before upload (skip HEIC/HEIF — canvas can't decode them)
+          // (incl. heic-sequence/heif-sequence). The server converts HEIC to JPEG.
           const compressible = file.type.startsWith("image/") &&
-            !["image/heic", "image/heif"].includes(file.type.toLowerCase());
+            !/hei[cf]/i.test(file.type) && !/\.hei[cf]$/i.test(file.name);
           if (compressible) {
-            // Loaded on first upload instead of shipping in the app's startup bundle.
-            const { default: imageCompression } = await import("browser-image-compression");
-            const compressed = await imageCompression(file, COMPRESSION_OPTIONS);
-            processedFile = new File([compressed], file.name, { type: compressed.type || file.type });
+            try {
+              // Loaded on first upload instead of shipping in the app's startup bundle.
+              const { default: imageCompression } = await import("browser-image-compression");
+              const compressed = await imageCompression(file, COMPRESSION_OPTIONS);
+              processedFile = new File([compressed], file.name, { type: compressed.type || file.type });
+            } catch {
+              // Browser couldn't decode it: send the original rather than fail the upload.
+            }
           }
 
           return uploadFileWithProgress(ideaId, processedFile, (p) => {

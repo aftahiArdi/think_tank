@@ -246,6 +246,110 @@
   --radius: 0.625rem;
 }
 
+/* Idea card surface (components/ui/glow-card.tsx). Pure CSS so hover and press
+   never re-render the feed. */
+.tt-card {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.tt-card:active {
+  transform: scale(0.98);
+  transition-duration: 0.08s;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tt-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in oklab, var(--foreground) 14%, var(--border));
+    box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+  .tt-card:hover:active {
+    transform: scale(0.98);
+  }
+  .tt-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    background: radial-gradient(
+      360px circle at var(--gx, 50%) var(--gy, 50%),
+      color-mix(in oklab, var(--foreground) 6%, transparent),
+      transparent 65%
+    );
+  }
+  .tt-card:hover::before {
+    opacity: 1;
+  }
+}
+
+/* Visible focus ring for keyboard users only (mouse/touch never see it). */
+:where(button, a, [role="button"], textarea, input):focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--foreground) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* Bottom sheet entrance (mobile). Desktop shows the sheet as a centred dialog. */
+@keyframes tt-sheet-up {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+@keyframes tt-dialog-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)) scale(0.97); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes tt-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.tt-sheet-backdrop { animation: tt-fade-in 0.2s ease-out; }
+.tt-capture-input { transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.tt-capture-input:focus {
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+/* Rewind on desktop: each note is a centred card instead of a full-width column. */
+@media (min-width: 768px) {
+  .tt-rewind-card {
+    flex: none;
+    height: min(82vh, 800px);
+    max-width: 560px;
+    padding: 32px 32px 20px;
+    border-radius: 28px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 40px 120px -40px rgba(0, 0, 0, 0.85);
+  }
+}
+@keyframes tt-wrapped-bar {
+  from { width: 0%; }
+  to   { width: 100%; }
+}
+.tt-sheet { animation: tt-sheet-up 0.32s cubic-bezier(0.32, 0.72, 0, 1); }
+@media (min-width: 768px) {
+  .tt-sheet {
+    left: 50% !important;
+    right: auto !important;
+    top: 50%;
+    bottom: auto !important;
+    width: min(600px, calc(100vw - 48px));
+    max-height: min(85vh, 760px) !important;
+    transform: translate(-50%, -50%);
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.6);
+    animation: tt-dialog-in 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .tt-sheet-handle { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tt-sheet, .tt-sheet-backdrop, .tt-card { animation: none !important; transition: none !important; }
+}
+
 /* View Transitions — smooth slide between pages on iOS 18+ Safari, no-op elsewhere */
 @view-transition {
   navigation: auto;

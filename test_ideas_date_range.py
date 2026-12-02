@@ -36,6 +36,8 @@ def client(tmp_path, monkeypatch):
             longitude REAL,
             location_name TEXT,
             client_id TEXT,
+            parent_id INTEGER,
+            prompt TEXT,
             user_id INTEGER NOT NULL DEFAULT 1
         )"""
     )

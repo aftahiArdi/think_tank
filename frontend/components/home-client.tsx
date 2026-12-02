@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import useSWR from "swr";
 import dynamic from "next/dynamic";
 import { fetchStarredIdeas } from "@/lib/api";
@@ -8,7 +8,9 @@ import { Header } from "@/components/layout/header";
 import { BottomNav, type TabName } from "@/components/layout/bottom-nav";
 import { IdeaFeed } from "@/components/ideas/idea-feed";
 import { IdeaCard } from "@/components/ideas/idea-card";
-import { CaptureSheet } from "@/components/ideas/capture-sheet";
+import { CaptureSheet, CAPTURE_OPEN_KEY, hasCaptureDraft } from "@/components/ideas/capture-sheet";
+import { clearPendingReply, pendingReplyId } from "@/lib/reply-draft";
+import { refreshDeviceTokenDaily } from "@/lib/device-token";
 import { SearchBar } from "@/components/search/search-bar";
 import { TagChips } from "@/components/tags/tag-chips";
 import { SearchResults } from "@/components/search/search-results";
@@ -17,6 +19,9 @@ import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { useStarredFeedPosts } from "@/lib/hooks/use-feed";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BiometricToggle } from "@/components/auth/biometric-toggle";
+import { NotifySettingsPanel } from "@/components/settings/notify-settings";
+import { fetchCapsules } from "@/lib/api";
+import { prettyDay } from "@/lib/capsule";
 import { useIdeas } from "@/lib/hooks/use-ideas";
 import { useIdeasRange } from "@/lib/hooks/use-ideas-range";
 import type { DateRange } from "@/lib/api";
@@ -25,16 +30,19 @@ import { useSearch } from "@/lib/hooks/use-search";
 import { getCurrentUsername } from "@/lib/biometric";
 import { fetchProfile, uploadAvatar } from "@/lib/api";
 import { toast } from "sonner";
+import { onReflect } from "@/lib/reflect-events";
+import { randomPrompt } from "@/lib/prompts";
 
 // Everything not on screen at launch is split out of the startup bundle and
 // fetched the first time it's opened (sheets, secondary tabs, settings).
 const SketchPad = dynamic(() => import("@/components/sketch/sketch-pad").then((m) => m.SketchPad), { ssr: false });
 const StatsView = dynamic(() => import("@/components/stats/stats-view").then((m) => m.StatsView), { ssr: false });
-const SummariesView = dynamic(() => import("@/components/summaries/summaries-view").then((m) => m.SummariesView), { ssr: false });
 const FeedView = dynamic(() => import("@/components/feed/feed-view").then((m) => m.FeedView), { ssr: false });
 const MoodSheet = dynamic(() => import("@/components/mood/mood-sheet").then((m) => m.MoodSheet), { ssr: false });
 const DateRangeSheet = dynamic(() => import("@/components/ideas/date-range-sheet").then((m) => m.DateRangeSheet), { ssr: false });
 const TagManager = dynamic(() => import("@/components/tags/tag-manager").then((m) => m.TagManager), { ssr: false });
+const Rewind = dynamic(() => import("@/components/reflect/rewind").then((m) => m.Rewind), { ssr: false });
+const Wrapped = dynamic(() => import("@/components/reflect/wrapped").then((m) => m.Wrapped), { ssr: false });
 const ThemeSelector = dynamic(() => import("@/components/theme/theme-selector").then((m) => m.ThemeSelector), { ssr: false });
 
 export function HomeClient() {
@@ -43,13 +51,55 @@ export function HomeClient() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [autoRecord, setAutoRecord] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [statsOpen, setStatsOpen] = useState(false);
   const [moodOpen, setMoodOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
   const [sketchBlob, setSketchBlob] = useState<Blob | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [starredSort, setStarredSort] = useState<"desc" | "asc">("desc");
+  const [feedMode, setFeedMode] = useState(() => feedViewState.viewMode);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [rewindOpen, setRewindOpen] = useState(false);
+  const [rewindStart, setRewindStart] = useState<number | null>(null);
+  // Opened-but-unread time capsules (also opens any that are due).
+  const { data: capsules } = useSWR("capsules", fetchCapsules);
+  const [wrapped, setWrapped] = useState<{ open: boolean; month?: string }>({ open: false });
+  const [capturePrompt, setCapturePrompt] = useState<string | null>(null);
+
+  // Rewind / Wrapped / prompted capture can be opened from anywhere (feed card,
+  // stats screen, Wrapped's last slide) through lib/reflect-events.
+  useEffect(() => onReflect((e) => {
+    if (e.type === "rewind") setRewindOpen(true);
+    else if (e.type === "wrapped") { setWrapped({ open: true, month: e.month }); }
+    else if (e.type === "capture") {
+      setRewindOpen(false);
+      setCapturePrompt(e.prompt ?? null);
+      setCaptureOpen(true);
+    }
+  }), []);
+
+  // Keep this device's sign-in backup fresh (see lib/device-token.ts).
+  useEffect(() => { void refreshDeviceTokenDaily(); }, []);
+
+  // If the app was closed/reloaded while you were writing, reopen what you
+  // were writing: the capture sheet, or Rewind on the note you were replying to.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("capture") || q.get("rewind")) return;
+    // localStorage is only readable after hydration, so this runs once on mount.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    try {
+      if (localStorage.getItem(CAPTURE_OPEN_KEY) && hasCaptureDraft()) setCaptureOpen(true);
+      else {
+        const id = pendingReplyId();
+        if (id != null) {
+          setRewindStart(id);
+          setRewindOpen(true);
+        }
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
 
   // PWA home-screen shortcuts (manifest.json `shortcuts`) launch the app with
   // ?capture=text|sketch|voice. Handle those on mount, then strip the query
@@ -57,8 +107,21 @@ export function HomeClient() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
+    // ?rewind=1 (from a "time capsule opened" notification) opens Rewind,
+    // which leads with the capsule.
+    if (params.get("rewind")) {
+      setRewindOpen(true);
+      params.delete("rewind");
+      window.history.replaceState(null, "", window.location.pathname + (params.toString() ? `?${params}` : ""));
+      return;
+    }
     const capture = params.get("capture");
     if (!capture) return;
+    // ?capture=text&prompt=today opens with today's reflection prompt chosen
+    // (handy for an iOS Shortcut or home-screen bookmark).
+    const promptParam = params.get("prompt");
+    if (promptParam) setCapturePrompt(promptParam === "today" ? randomPrompt().text : promptParam.slice(0, 500));
+    params.delete("prompt");
     if (capture === "text") {
       setCaptureOpen(true);
     } else if (capture === "sketch") {
@@ -71,6 +134,50 @@ export function HomeClient() {
     const clean = window.location.pathname + (params.toString() ? `?${params}` : "");
     window.history.replaceState(null, "", clean);
   }, []);
+
+  // Desktop keyboard shortcuts: N = new idea, / = search, 1–5 = tabs.
+  // Ignored while typing or while any sheet/dialog is open.
+  const overlayOpen = captureOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
+  useEffect(() => {
+    if (overlayOpen) return;
+    const TAB_KEYS: TabName[] = ["ideas", "search", "feed", "stats", "rewind"];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        setCaptureOpen(true);
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setActiveTab("search");
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLInputElement>('input[type="search"]')?.focus());
+      } else if (/^[1-5]$/.test(e.key)) {
+        const tab = TAB_KEYS[Number(e.key) - 1];
+        if (tab === "rewind") setRewindOpen(true);
+        else setActiveTab(tab);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [overlayOpen]);
+
+  // Tapping the tab you're already on scrolls back to the top (iOS convention).
+  const handleTabChange = (tab: TabName) => {
+    // Rewind is full-screen, like a reel: it opens over whatever tab you're on.
+    if (tab === "rewind") {
+      setRewindOpen(true);
+      return;
+    }
+    if (tab === activeTab) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  };
 
   const username = getCurrentUsername() ?? "";
 
@@ -99,22 +206,20 @@ export function HomeClient() {
   // history, not just the currently-paginated feed. Only fetched when the starred
   // tab is opened to keep cold-start cost off the main feed.
   const { data: starredResp, mutate: mutateStarred } = useSWR(
-    activeTab === "starred" ? "starred-ideas" : null,
+    activeTab === "ideas" && feedMode === "starred" ? "starred-ideas" : null,
     () => fetchStarredIdeas(),
   );
-  const starredIdeasRaw = starredResp?.ideas ?? ideas.filter(i => i.starred);
   // Timestamps are stored as "YYYY-MM-DD HH:MM:SS" — lexicographic compare matches chronological.
-  const starredIdeas = [...starredIdeasRaw].sort((a, b) =>
-    starredSort === "desc"
-      ? b.timestamp.localeCompare(a.timestamp)
-      : a.timestamp.localeCompare(b.timestamp),
+  const starredIdeas = useMemo(
+    () => (starredResp ? [...starredResp.ideas].sort((a, b) => b.timestamp.localeCompare(a.timestamp)) : undefined),
+    [starredResp],
   );
 
   // A new idea is stamped today, so it would be invisible inside a past range.
   // Drop back to the normal feed so the capture is actually seen.
-  const handleAdd: typeof addIdea = (content, categoryId, location, tags) => {
+  const handleAdd: typeof addIdea = (content, categoryId, location, tags, extras) => {
     setRange(null);
-    return addIdea(content, categoryId, location, tags);
+    return addIdea(content, categoryId, location, tags, extras);
   };
 
   const handleStarFromStarredTab = async (id: number, starred: boolean) => {
@@ -126,7 +231,7 @@ export function HomeClient() {
         { revalidate: false },
       );
     }
-    await starIdea(id, starred);
+    await feedStar(id, starred);
   };
 
   // Fetch profile when settings opens
@@ -156,12 +261,26 @@ export function HomeClient() {
     <div className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 96px)" }}>
       <Header
         onSettingsClick={() => setSettingsOpen(true)}
-        onStatsClick={() => setStatsOpen(true)}
         onMoodClick={() => setMoodOpen(true)}
         ideaCount={total}
       />
 
-      <main className="px-4 pt-2 max-w-lg mx-auto">
+      <main className="px-4 pt-2 max-w-lg md:max-w-2xl mx-auto">
+        {capsules && capsules.opened.length > 0 && !rewindOpen && (
+          <button onClick={() => setRewindOpen(true)}
+            className="w-full mb-3 rounded-xl px-4 py-3 text-left flex items-center gap-3 active:scale-[0.99] transition-transform"
+            style={{ background: "linear-gradient(135deg, color-mix(in oklab, var(--primary) 25%, var(--card)), var(--card))", border: "1px solid var(--border)" }}>
+            <span className="text-2xl">📬</span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold" style={{ color: "var(--foreground)" }}>
+                {capsules.opened.length === 1 ? "A time capsule just opened" : `${capsules.opened.length} time capsules just opened`}
+              </span>
+              <span className="block text-xs" style={{ color: "var(--muted-foreground)" }}>
+                You sealed it on {prettyDay(capsules.opened[0].created_at)}. Tap to read it.
+              </span>
+            </span>
+          </button>
+        )}
         {activeTab === "ideas" && (
           <IdeaFeed
             ideas={feedIdeas}
@@ -173,6 +292,20 @@ export function HomeClient() {
             range={range}
             onRangePickerOpen={() => setRangeSheetOpen(true)}
             onRangeClear={() => setRange(null)}
+            starredIdeas={starredIdeas}
+            onStarredStar={handleStarFromStarredTab}
+            onViewModeChange={setFeedMode}
+            starredExtra={starredFeedPosts.length > 0 && (
+              <div className="space-y-3 mt-6">
+                <p className="text-[11px] font-semibold uppercase tracking-wider px-1"
+                  style={{ color: "var(--muted-foreground)" }}>
+                  Saved from feed
+                </p>
+                {starredFeedPosts.map(post => (
+                  <FeedPostCard key={post.id} post={post} onUnstar={() => unstarPost(post.idea_id)} />
+                ))}
+              </div>
+            )}
           />
         )}
 
@@ -194,88 +327,18 @@ export function HomeClient() {
               query={search.query}
               tagId={search.tagId}
               matches={search.matches}
-              related={search.related}
               isSearching={search.isSearching}
-              isLoadingRelated={search.isLoadingRelated}
             />
           </>
         )}
 
         {activeTab === "feed" && <FeedView />}
 
-        {activeTab === "starred" && (
-          <div className="pt-2 space-y-4">
-            {starredIdeas.length === 0 && starredFeedPosts.length === 0 ? (
-              <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
-                <p className="text-sm">No starred ideas yet.</p>
-                <p className="text-xs mt-1">Tap the star on any idea or feed post to save it here.</p>
-              </div>
-            ) : (
-              <>
-                {starredIdeas.length > 1 && (
-                  <div
-                    className="flex rounded-xl p-0.5"
-                    style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
-                  >
-                    <button
-                      onClick={() => setStarredSort("desc")}
-                      className="flex-1 py-1.5 rounded-lg text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: starredSort === "desc" ? "var(--foreground)" : "transparent",
-                        color: starredSort === "desc" ? "var(--background)" : "var(--muted-foreground)",
-                      }}
-                    >
-                      Newest first
-                    </button>
-                    <button
-                      onClick={() => setStarredSort("asc")}
-                      className="flex-1 py-1.5 rounded-lg text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: starredSort === "asc" ? "var(--foreground)" : "transparent",
-                        color: starredSort === "asc" ? "var(--background)" : "var(--muted-foreground)",
-                      }}
-                    >
-                      Oldest first
-                    </button>
-                  </div>
-                )}
-                {starredIdeas.length > 0 && (
-                  <div className="space-y-2">
-                    {starredIdeas.map(idea => (
-                      <IdeaCard
-                        key={idea.id}
-                        idea={idea}
-                        onStar={handleStarFromStarredTab}
-                      />
-                    ))}
-                  </div>
-                )}
-                {starredFeedPosts.length > 0 && (
-                  <div className="space-y-3">
-                    {starredIdeas.length > 0 && (
-                      <p className="text-[11px] font-semibold uppercase tracking-wider px-1"
-                        style={{ color: "var(--muted-foreground)" }}>
-                        Saved from feed
-                      </p>
-                    )}
-                    {starredFeedPosts.map(post => (
-                      <FeedPostCard
-                        key={post.id}
-                        post={post}
-                        onUnstar={() => unstarPost(post.idea_id)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        {activeTab === "stats" && <StatsView ideas={ideas} />}
 
-        {activeTab === "summaries" && <SummariesView />}
       </main>
 
-      <BottomNav activeTab={activeTab} onTabChange={setActiveTab} onAdd={() => setCaptureOpen(true)} />
+      <BottomNav activeTab={activeTab} onTabChange={handleTabChange} onAdd={() => setCaptureOpen(true)} />
 
       <MoodSheet open={moodOpen} onOpenChange={setMoodOpen} />
 
@@ -302,6 +365,9 @@ export function HomeClient() {
         clearSketch={() => setSketchBlob(null)}
         autoRecord={autoRecord}
         onAutoRecordConsumed={() => setAutoRecord(false)}
+        initialPrompt={capturePrompt}
+        onInitialPromptConsumed={() => setCapturePrompt(null)}
+        acceptDrops={!sketchOpen}
       />
 
       <SketchPad
@@ -317,19 +383,24 @@ export function HomeClient() {
         }}
       />
 
-      <Dialog open={statsOpen} onOpenChange={setStatsOpen}>
-        <DialogContent
-          className="max-h-[85vh] overflow-y-auto"
-          style={{ backgroundColor: "var(--background)", borderColor: "var(--border)" }}
-        >
-          <DialogHeader>
-            <DialogTitle style={{ color: "var(--foreground)" }}>Stats</DialogTitle>
-          </DialogHeader>
-          <div className="pt-1">
-            <StatsView ideas={ideas} />
-          </div>
-        </DialogContent>
-      </Dialog>
+      <Rewind
+        open={rewindOpen}
+        onClose={() => {
+          setRewindOpen(false);
+          setRewindStart(null);
+          clearPendingReply();
+        }}
+        startId={rewindStart}
+        onReply={(content, parentId) => handleAdd(content, undefined, null, [], { parentId })}
+      />
+
+      {wrapped.open && (
+        <Wrapped
+          open
+          month={wrapped.month}
+          onClose={() => setWrapped({ open: false })}
+        />
+      )}
 
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent style={{ backgroundColor: "var(--background)", borderColor: "var(--border)" }}>
@@ -365,13 +436,10 @@ export function HomeClient() {
             {/* Face ID */}
             <BiometricToggle />
 
-            {/* Theme */}
-            <div>
-              <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: "var(--muted-foreground)" }}>
-                Theme
-              </p>
-              <ThemeSelector />
-            </div>
+            <NotifySettingsPanel />
+
+            {/* Theme (ThemeSelector has its own heading) */}
+            <ThemeSelector />
 
             {/* Tags */}
             <TagManager />

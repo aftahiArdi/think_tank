@@ -44,7 +44,7 @@ API: http://localhost:6000
 
 Two-layer system:
 
-1. **Cookie auth** (server-side): `proxy.ts` middleware checks `think_tank_auth` cookie (HMAC-signed, 30-day TTL). Unauthenticated → redirect to `/login`. Password set in `.env` as `THINK_TANK_PASSWORD`.
+1. **Cookie auth** (server-side): `proxy.ts` middleware checks `think_tank_auth` cookie (HMAC-signed, 1-year TTL, sliding: any request with a cookie more than a day old gets a fresh one, so active users are never signed out). Unauthenticated → redirect to `/login`. Password set in `.env` as `THINK_TANK_PASSWORD`.
 
 2. **Face ID lock** (client-side): `BiometricGate` in root layout wraps all pages. Uses WebAuthn to gate the app on each new PWA session. On success, sets `sessionStorage["tt-unlocked"] = "1"` — no server round trip. Clears when PWA is fully closed. The `/login` page also has a fallback password form via `PasswordGate`.
 
@@ -66,7 +66,7 @@ healthcheck.py                  Service health checker
 frontend/
   app/
     layout.tsx                  Root layout — BiometricGate, SWRConfig, service worker registration
-    page.tsx                    Main app shell (tabs: feed, search, sketch, settings)
+    page.tsx                    Main app shell (tabs: Ideas, Search, Feed, Stats, Rewind; Starred is a filter on Ideas)
     login/page.tsx              Login page (Aurora bg + PasswordGate)
     ideas/[id]/page.tsx         Idea detail / edit page
     api/auth/route.ts           POST /api/auth — password login, sets cookie
@@ -78,13 +78,20 @@ frontend/
     ideas/idea-feed.tsx         Main feed — Today/All toggle, media filters, pull-to-refresh
     ideas/idea-card.tsx         Individual idea card with GlowCard, linkify
     ideas/capture-sheet.tsx     Bottom sheet for capturing new ideas
-    ideas/flashback.tsx         "On this day" random past idea surfacer
+    ideas/flashback.tsx         "On this day" random past idea surfacer (+ Wrapped banner, days 1–7)
+    ideas/prompt-card.tsx       Reflection prompt above the capture box
+    ideas/smear-caret.tsx       Cursor smear for textareas (ported from collab-hub's editor)
+    reflect/rewind.tsx          Rewind: full-screen swipe feed of old notes + "reply to past you" (Rewind tab)
+    reflect/wrapped.tsx         Monthly Wrapped story slides
+    reflect/thread.tsx          Parent/replies shown on an idea's page
+    stats/stats-view.tsx        Stats tab (weekly streak first, book milestones, …) from GET /stats/overview
+    stats/charts.tsx            Writing bars (W/M/6M/Y), month calendar, mood trend (W…All), time-of-day/weekday bars
     ui/aurora.tsx               Canvas wave animation (login page background)
     ui/glow-card.tsx            Mouse-follow glow effect on cards (desktop only, no-op on iPhone)
   lib/
     api.ts                      All fetch calls to /api/flask/*
     hooks/use-ideas.ts          SWR hook — ideas with optimistic add/remove/patch
-    hooks/use-search.ts         Fuse.js client search + Flask semantic search
+    hooks/use-search.ts         Text search (FTS5 via /ideas/search)
     biometric.ts                WebAuthn register/verify helpers
   proxy.ts                      Next.js middleware — cookie auth check
   public/sw.js                  Service worker — cache-first for /_next/static/* assets
@@ -125,8 +132,26 @@ Flask runs on port 6000 internally. Direct access (iPhone Shortcuts, cron jobs) 
 - Service worker: static JS/CSS cached on first load, served from disk after
 - Password env var: read from `THINK_TANK_PASSWORD` in `.env` (was hardcoded "changeme" — now fixed)
 - Next.js proxy body limit: `proxyClientMaxBodySize: "500mb"` in `next.config.ts` (Next.js 16 defaults to 10MB, which truncates video uploads)
-- Daily summary: async fire-and-forget via daemon thread + client polling (Ollama on CPU takes 30-120s, exceeds gunicorn timeout if done synchronously)
-- Summary card navigation: SWR cache pre-populated on click so recap detail page renders instantly
+- Stats are aggregated server-side (`/stats/overview`, ~7 KB) instead of shipping every note's text (~370 KB) to the phone
+- Rewind, Wrapped and Stats are dynamic imports; prompts are a bundled JSON list (`lib/reflection-prompts.json`), no request
+
+## Removed: local LLM features (2026-11-29)
+
+Daily AI summaries (Recap tab + 11:59 PM auto job), Ollama embeddings / "related by meaning" search, and Whisper voice transcription were removed at the user's request. Their data stays: `daily_summaries` rows and the `ideas.embedding` column are untouched but nothing reads them. The Ollama container is gone; its model volume `think_tank_ollama_data` (~2.3 GB) and the `ollama/ollama` image (~9.9 GB) were left on disk. `/recap/<date>` is now a plain day page (stats, media, that day's notes).
+
+## Reflection features
+
+- `ideas.parent_id` (reply to an older note) and `ideas.prompt` (the prompt a note answers) — optional, added by `init_db`
+- `GET /ideas/rewind`, `GET /ideas/<id>/thread`, `GET /stats/overview`, `GET /stats/wrapped?month=YYYY-MM` (tests: `test_reflection.py`)
+- Weekly streak = consecutive Mon–Sun weeks with 3+ writing days (`WEEKLY_GOAL_DAYS`)
+- `?capture=text&prompt=today` opens capture with a random prompt (for an iOS Shortcut). Prompts are a shuffle bag (`tt-prompts-shown` in localStorage): every prompt shows once before any repeats
+- Rewind: one random "N months ago" note per first batch, rest random and shuffled; the client sends the last 300 cards it showed (`tt-rewind-recent`) as `exclude` on open, and starts over when that leaves nothing
+- Prompts: `frontend/lib/reflection-prompts.json` (310: therapy methods, philosophy, fiction, and themes from Ardi's Goodreads shelf), each with `method` + `source`; optional `kind: "thought"` marks an idea to sit with rather than a question (shown with a 💡 label)
+
+## Time capsules and notifications
+
+- `capsules` table: sealed text (never returned by any endpoint) + `unlock_on`. `open_due_capsules()` turns due ones into ordinary notes dated when written (prompt line "📬 Time capsule, sealed …"); runs on `GET /capsules`, the first Rewind batch, and the notifier. Unread opened capsules lead Rewind (`capsule_id` on the item; client POSTs `/capsules/<id>/seen`) and show a banner on home.
+- Push via ntfy: `notify_settings` (per-user random topic, `remind`, optional `remind_hour` 0-23 Vancouver, NULL = usual hour; set via "Nudge time" in Settings or `POST /notify/settings {remind_hour}`). `notify.py` runs from host cron every 10 min (`docker exec think_tank_api python notify.py`, log `notify.log`): capsule-opened pings, plus one daily nudge at `remind_hour` (else the user's most common writing hour) if nothing was written. Messages never include note text. `NTFY_URL` (default https://ntfy.sh) / `APP_URL` env vars. Tests: `test_capsules.py`.
 
 ## Known tech debt / future work
 
@@ -148,6 +173,5 @@ Text captures never go straight to the network. `lib/outbox-store.ts` writes eac
 State logic lives in pure functions so it can be model-checked: every reachable state is explored and invariants are checked in each (complete search, not sampled tests).
 
 - `frontend/lib/machines/recorder.ts`, `outbox.ts` → `cd frontend && npm run verify`
-- `SummaryJobs` in `app.py` → `.venv/bin/python verify_machines.py`
 
 When changing one of these machines, change the reducer, then re-run its checker. Components only dispatch events and perform the side effects the reducer allows.

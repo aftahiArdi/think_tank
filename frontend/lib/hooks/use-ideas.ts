@@ -131,6 +131,8 @@ function outboxRow(entry: CaptureEntry, index: number): Idea {
     latitude: p.location?.latitude ?? null,
     longitude: p.location?.longitude ?? null,
     location_name: null,
+    parent_id: p.parentId ?? null,
+    prompt: p.prompt ?? null,
     sync: entry.status === "rejected" ? "rejected" : "pending",
     sync_error: entry.error,
     client_id: entry.clientId,
@@ -255,6 +257,7 @@ export function useIdeas() {
     categoryId?: number,
     location?: { latitude: number; longitude: number } | null,
     tags: Tag[] = [],
+    extras: { parentId?: number; prompt?: string } = {},
   ) => {
     // Written to the outbox (localStorage) before any network call, so the
     // thought is safe even with no signal. It shows in the feed immediately as a
@@ -265,6 +268,8 @@ export function useIdeas() {
       location: location ?? null,
       tags,
       capturedAt: nowTimestamp(),
+      ...(extras.parentId ? { parentId: extras.parentId } : {}),
+      ...(extras.prompt ? { prompt: extras.prompt } : {}),
     });
   };
 

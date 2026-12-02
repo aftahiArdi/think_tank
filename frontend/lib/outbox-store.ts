@@ -18,6 +18,10 @@ export interface CapturePayload {
   tags: Tag[];
   /** Vancouver "YYYY-MM-DD HH:MM:SS" at the moment of capture. */
   capturedAt: string;
+  /** Reply to an older note ("reply to past you"). */
+  parentId?: number;
+  /** The reflection prompt this capture answers. */
+  prompt?: string;
 }
 export type CaptureEntry = OutboxEntry<CapturePayload>;
 
@@ -209,6 +213,8 @@ async function send(entry: CaptureEntry): Promise<SendResult> {
     body.longitude = p.location.longitude;
   }
   if (p.tags.length > 0) body.tag_ids = p.tags.map((t) => t.id);
+  if (p.parentId) body.parent_id = p.parentId;
+  if (p.prompt) body.prompt = p.prompt;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);

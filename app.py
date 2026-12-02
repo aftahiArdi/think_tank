@@ -3,24 +3,14 @@ import json
 import hmac
 import os
 import random
+import secrets
 import re
 import threading
 import time
-import numpy as np
 import bcrypt as _bcrypt
 from flask import Flask, request, jsonify, send_from_directory
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-
-# OpenAI client for Whisper transcription. Imported lazily at module load so a
-# missing API key doesn't crash the rest of the app — the /transcribe endpoint
-# checks `_openai_client` before use and returns a clear error if unconfigured.
-try:
-    from openai import OpenAI as _OpenAI  # type: ignore
-    _openai_key = os.environ.get("OPENAI_API_KEY")
-    _openai_client = _OpenAI(api_key=_openai_key) if _openai_key else None
-except Exception:
-    _openai_client = None
 
 # --- Timezone Setup ---
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
@@ -72,7 +62,7 @@ def _ensure_search_schema(cursor):
 
     # Embeddings from the abandoned earlier run are JSON text of unknown model and
     # dimensionality. Mixing dimensionalities silently corrupts cosine results, so
-    # discard them — backfill_embeddings.py regenerates everything locally.
+    # discard them (semantic search has been removed; the column is unused).
     # Naturally idempotent: after this runs, no text-typed embeddings remain.
     cursor.execute("UPDATE ideas SET embedding = NULL WHERE typeof(embedding) = 'text'")
 
@@ -250,6 +240,47 @@ def init_db():
     # One idea per (user, client_id): a capture the app retries (offline outbox,
     # lost response) can reach the server twice but is stored once. Partial index
     # so ideas without a client_id (Shortcut, MCP, old rows) are unaffected.
+    # Reflection features: a note written as a reply to an older note ("reply to
+    # past you" in Rewind) keeps a link to it, and a note written to a prompt
+    # keeps the prompt text so it can be shown above the answer. Neither counts
+    # towards word totals; both are optional and NULL for every older row.
+    if "parent_id" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN parent_id INTEGER")
+    if "prompt" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN prompt TEXT")
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ideas_parent ON ideas(parent_id) "
+        "WHERE parent_id IS NOT NULL"
+    )
+    # Time capsules: sealed notes that stay out of every list until their day,
+    # then become ordinary notes (idea_id) dated when they were written.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS capsules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            prompt TEXT,
+            created_at TEXT NOT NULL,
+            unlock_on TEXT NOT NULL,
+            idea_id INTEGER,
+            seen INTEGER NOT NULL DEFAULT 0,
+            notified INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_capsules_user ON capsules(user_id, unlock_on)")
+    # Per-user ntfy topic for push notifications (time capsules, daily nudge).
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS notify_settings (
+            user_id INTEGER PRIMARY KEY,
+            topic TEXT,
+            remind INTEGER NOT NULL DEFAULT 1,
+            last_reminded TEXT
+        )
+    ''')
+    cursor.execute("PRAGMA table_info(notify_settings)")
+    if "remind_hour" not in [col[1] for col in cursor.fetchall()]:
+        # Fixed local hour (0-23, Vancouver) for the daily nudge; NULL = usual writing hour.
+        cursor.execute("ALTER TABLE notify_settings ADD COLUMN remind_hour INTEGER")
     cursor.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_user_client_id "
         "ON ideas(user_id, client_id) WHERE client_id IS NOT NULL"
@@ -606,6 +637,46 @@ def sanitize_filename(name):
     return name
 
 
+# --- HEIC/HEIF (iPhone photos) ---
+# Only Safari can display HEIC, and Pillow can't read it without the pillow-heif
+# plugin, so HEIC uploads are converted to JPEG on arrival. The JPEG is what the
+# app stores and serves; the original HEIC is kept next to it on disk untouched.
+_HEIC_EXTS = ('.heic', '.heif')
+_HEIC_TYPES = ('image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence')
+
+try:
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    HEIC_SUPPORTED = True
+except ImportError:  # pragma: no cover - the Docker image always has it
+    HEIC_SUPPORTED = False
+
+
+def is_heic(filename, content_type=''):
+    return (content_type or '').lower() in _HEIC_TYPES or (filename or '').lower().endswith(_HEIC_EXTS)
+
+
+def convert_heic_to_jpeg(src, dest):
+    """Write a JPEG copy of a HEIC/HEIF file. Rotation is baked into the pixels;
+    the colour profile and the rest of the EXIF (date taken, GPS) are carried over."""
+    from PIL import Image, ImageOps
+
+    with Image.open(src) as im:
+        icc = im.info.get('icc_profile')
+        out = ImageOps.exif_transpose(im)  # drops the orientation tag it just applied
+        exif = out.info.get('exif') or im.info.get('exif')
+        if out.mode != 'RGB':
+            out = out.convert('RGB')
+        kwargs = {'quality': 90, 'optimize': True}
+        if icc:
+            kwargs['icc_profile'] = icc
+        if exif:
+            kwargs['exif'] = exif
+        tmp = dest + '.tmp'
+        out.save(tmp, 'JPEG', **kwargs)
+        os.replace(tmp, dest)
+
+
 @app.route('/ideas', methods=['GET'])
 def list_ideas():
     user_id = get_user_id()
@@ -674,7 +745,7 @@ def list_ideas():
 
         cursor.execute(f'''
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                   i.latitude, i.longitude, i.location_name,
+                   i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    c.name as category_name, c.color as category_color,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
@@ -811,7 +882,11 @@ def _serialize_idea(row, media: list[dict], tags: list[dict]) -> dict:
         'longitude': row['longitude'],
         'location_name': row['location_name'],
     }
-    if 'category_id' in row.keys() and row['category_id']:
+    keys = row.keys()
+    # Only some queries select these; absent means "not a reply / no prompt".
+    idea['parent_id'] = row['parent_id'] if 'parent_id' in keys else None
+    idea['prompt'] = row['prompt'] if 'prompt' in keys else None
+    if 'category_id' in keys and row['category_id']:
         idea['category'] = {
             'id': row['category_id'],
             'name': row['category_name'],
@@ -860,7 +935,7 @@ def search_ideas_text():
         # ordering puts the tightest match first.
         cursor.execute(f'''
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
-                   i.category_id, i.latitude, i.longitude, i.location_name,
+                   i.category_id, i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    c.name as category_name, c.color as category_color,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
@@ -963,7 +1038,7 @@ def ideas_by_date():
     cursor = conn.cursor()
     cursor.execute('''
         SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-               i.latitude, i.longitude, i.location_name,
+               i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                c.name as category_name, c.color as category_color,
                u.username as owner_username,
                CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
@@ -1039,7 +1114,7 @@ def random_idea():
         cursor.execute(
             """
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
-                   i.latitude, i.longitude, i.location_name,
+                   i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
             FROM ideas i
@@ -1096,7 +1171,7 @@ def on_this_day():
         cursor.execute(
             """
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
-                   i.latitude, i.longitude, i.location_name,
+                   i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
             FROM ideas i
@@ -1119,7 +1194,7 @@ def on_this_day():
             """
             WITH ranked AS (
                 SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
-                       i.latitude, i.longitude, i.location_name,
+                       i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                        u.username as owner_username,
                        CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared,
                        CAST((julianday(date('now', 'localtime'))
@@ -1195,7 +1270,7 @@ def starred_ideas():
         cursor.execute(
             """
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                   i.latitude, i.longitude, i.location_name,
+                   i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    c.name as category_name, c.color as category_color,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
@@ -1280,6 +1355,720 @@ def stats_data():
         return jsonify({'error': str(e)}), 500
 
 
+# --- Reflection: Rewind feed, reply threads, stats, monthly wrapped ---
+# Everything below is computed in Python over the user's own rows. At a few
+# thousand ideas that is a few milliseconds, and it means the phone receives
+# small aggregates instead of the full text of every note (what /ideas/stats-data
+# used to send for the stats screen).
+
+WEEKLY_GOAL_DAYS = 3  # a week "counts" for the weekly streak with 3+ writing days
+
+
+def _word_count(text) -> int:
+    return len(text.split()) if text else 0
+
+
+def _fetch_ideas_by_ids(cursor, user_id, ids):
+    """Full serialized ideas for `ids` (owned by user_id), keyed by id."""
+    if not ids:
+        return {}
+    placeholders = ','.join('?' * len(ids))
+    cursor.execute(
+        f"""
+        SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
+               i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
+               u.username as owner_username,
+               CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
+        FROM ideas i
+        LEFT JOIN users u ON i.user_id = u.id
+        LEFT JOIN shared_feed sf ON sf.idea_id = i.id
+        WHERE i.user_id = ? AND i.id IN ({placeholders})
+        """,
+        [user_id, *ids],
+    )
+    rows = cursor.fetchall()
+    found = [r['id'] for r in rows]
+    media_by_idea: dict[int, list] = {}
+    if found:
+        ph = ','.join('?' * len(found))
+        cursor.execute(
+            f'SELECT id, idea_id, filename, media_type, file_size FROM idea_media WHERE idea_id IN ({ph})',
+            found,
+        )
+        for m in cursor.fetchall():
+            media_by_idea.setdefault(m['idea_id'], []).append({
+                'id': m['id'],
+                'filename': m['filename'],
+                'media_type': m['media_type'],
+                'file_size': m['file_size'],
+                'url': f"/api/flask/uploads/{m['filename']}",
+            })
+    tags_by_idea = _tags_for_ideas(cursor, found)
+    return {
+        r['id']: _serialize_idea(r, media_by_idea.get(r['id'], []), tags_by_idea.get(r['id'], []))
+        for r in rows
+    }
+
+
+def _reply_counts(cursor, ids):
+    if not ids:
+        return {}
+    ph = ','.join('?' * len(ids))
+    cursor.execute(
+        f'SELECT parent_id, COUNT(*) FROM ideas WHERE parent_id IN ({ph}) GROUP BY parent_id',
+        list(ids),
+    )
+    return {r[0]: r[1] for r in cursor.fetchall()}
+
+
+@app.route('/ideas/<int:idea_id>/thread', methods=['GET'])
+def idea_thread(idea_id):
+    """The note this one replied to (if any) and every reply written to it."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute('SELECT parent_id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
+    row = cursor.fetchone()
+    if row is None:
+        conn.close()
+        return jsonify({'error': 'Not found'}), 404
+    cursor.execute(
+        'SELECT id FROM ideas WHERE parent_id = ? AND user_id = ? ORDER BY timestamp',
+        (idea_id, user_id),
+    )
+    reply_ids = [r[0] for r in cursor.fetchall()]
+    want = reply_ids + ([row['parent_id']] if row['parent_id'] else [])
+    by_id = _fetch_ideas_by_ids(cursor, user_id, want)
+    conn.close()
+    return jsonify({
+        'parent': by_id.get(row['parent_id']) if row['parent_id'] else None,
+        'replies': [by_id[i] for i in reply_ids if i in by_id],
+    }), 200
+
+
+REWIND_ANCHORS = [  # (months ago, label) — the "on this day" slots at the top of Rewind
+    (1, '1 month ago today'),
+    (3, '3 months ago today'),
+    (6, '6 months ago today'),
+    (12, '1 year ago today'),
+    (24, '2 years ago today'),
+]
+
+
+def _months_ago(d, n):
+    """Same calendar day n months before d, clamped to the month's last day."""
+    import calendar
+    y, m = divmod(d.year * 12 + d.month - 1 - n, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1]))
+
+
+@app.route('/ideas/rewind', methods=['GET'])
+def ideas_rewind():
+    """A batch of old notes for the Rewind feed.
+
+    The first batch includes one note from exactly 1/3/6/12/24 months ago (a
+    random one of those, falling back to the nearest day within 3) and fills the
+    rest with random notes from the whole history, shuffled. The client excludes
+    notes it showed recently, so reopening doesn't replay the same cards. Later batches are random, skipping ids the client says it has seen.
+
+    Cost: one indexed scan of (id, date) for the user — ints and short strings,
+    about 2k rows — then a fetch of only the `limit` chosen rows.
+    """
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    try:
+        limit = max(1, min(int(request.args.get('limit', 8)), 20))
+    except (TypeError, ValueError):
+        limit = 8
+    seen = set()
+    for part in (request.args.get('exclude') or '').split(',')[:500]:
+        if part.isdigit():
+            seen.add(int(part))
+    first = request.args.get('first') == '1'
+
+    today = datetime.now(VANCOUVER_TZ).date()
+    cutoff = (today - timedelta(days=3)).isoformat()
+
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, substr(timestamp, 1, 10) AS day FROM ideas
+        WHERE user_id = ? AND timestamp < ?
+          AND (TRIM(COALESCE(content, '')) != '' OR has_media = 1)
+        """,
+        (user_id, cutoff),
+    )
+    pool = [(r['id'], r['day']) for r in cursor.fetchall() if r['id'] not in seen]
+
+    picks: list[tuple[int, str]] = []  # (id, reason label or '')
+    capsule_of: dict[int, int] = {}  # idea id -> capsule id, for "seen" tracking
+    if first:
+        open_due_capsules(conn, user_id)
+        for c in cursor.execute(
+            'SELECT id, idea_id, created_at FROM capsules '
+            'WHERE user_id = ? AND idea_id IS NOT NULL AND seen = 0 ORDER BY unlock_on',
+            (user_id,),
+        ).fetchall():
+            if c['idea_id'] in seen:
+                continue
+            picks.append((c['idea_id'], f"Time capsule · sealed {_pretty_date(c['created_at'])}"))
+            capsule_of[c['idea_id']] = c['id']
+    if first and pool:
+        by_day: dict[str, list[int]] = {}
+        for i, d in pool:
+            by_day.setdefault(d, []).append(i)
+        # At most one "N months ago" note per batch, from a random anchor: with
+        # one per anchor, the same handful of notes filled most of every batch
+        # all day long.
+        anchors = []
+        for months_ago, label in REWIND_ANCHORS:
+            target = _months_ago(today, months_ago)
+            for delta in (0, -1, 1, -2, 2, -3, 3):
+                cands = [c for c in by_day.get((target + timedelta(days=delta)).isoformat(), [])
+                         if c not in capsule_of]
+                if cands:
+                    lbl = label if delta == 0 else label.replace(' today', '')
+                    anchors.append((random.choice(cands), lbl))
+                    break
+        if anchors:
+            picks.append(random.choice(anchors))
+    chosen = {i for i, _ in picks}
+    rest = [i for i, _ in pool if i not in chosen]
+    for i in random.sample(rest, min(len(rest), max(0, limit - len(picks)))):
+        picks.append((i, ''))
+
+    # Shuffle so the first card differs every time; the "on this day" notes are
+    # still in the batch, just not always first. Unread capsules stay on top.
+    lead = [p for p in picks if p[0] in capsule_of]
+    rest_picks = [p for p in picks if p[0] not in capsule_of]
+    random.shuffle(rest_picks)
+    picks = lead + rest_picks
+
+    ids = [i for i, _ in picks]
+    by_id = _fetch_ideas_by_ids(cursor, user_id, ids)
+    replies = _reply_counts(cursor, ids)
+    conn.close()
+    items = [
+        {'idea': by_id[i], 'reason': lbl, 'reply_count': replies.get(i, 0),
+         **({'capsule_id': capsule_of[i]} if i in capsule_of else {})}
+        for i, lbl in picks if i in by_id
+    ]
+    return jsonify({'items': items, 'exhausted': len(pool) <= len(items)}), 200
+
+
+def _week_start(d):
+    return d - timedelta(days=d.weekday())  # Monday
+
+
+def _longest_run(sorted_days):
+    best = run = 0
+    prev = None
+    for d in sorted_days:
+        run = run + 1 if prev is not None and (d - prev).days == 1 else 1
+        best = max(best, run)
+        prev = d
+    return best
+
+
+def _load_user_rows(cursor, user_id, where='', params=()):
+    cursor.execute(
+        f"""
+        SELECT id, content, timestamp, media_type, starred, parent_id, prompt
+        FROM ideas WHERE user_id = ? {where}
+        ORDER BY timestamp
+        """,
+        (user_id, *params),
+    )
+    return cursor.fetchall()
+
+
+@app.route('/stats/overview', methods=['GET'])
+def stats_overview():
+    """All numbers the stats screen shows, computed server-side.
+
+    `days` maps every active date to [ideas, words] for the heatmap (one entry per
+    active day, ~10 KB for a year of daily use) — the only per-day data sent.
+    """
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    rows = _load_user_rows(cursor, user_id)
+    conn.close()
+    if not rows:
+        return jsonify({'empty': True}), 200
+
+    today = datetime.now(VANCOUVER_TZ).date()
+    days: dict[str, list[int]] = {}
+    months: dict[str, int] = {}
+    dow = [0] * 7          # Monday = 0
+    hours = [0] * 24
+    day_hour = [[0] * 24 for _ in range(7)]
+    types: dict[str, int] = {}
+    total_words = 0
+    replies = prompts = 0
+    stamps = []
+    for r in rows:
+        ts = r['timestamp']
+        day = ts[:10]
+        try:
+            dt = datetime.strptime(ts[:19], '%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            dt = datetime.strptime(day, '%Y-%m-%d')
+        w = _word_count(r['content'])
+        total_words += w
+        cell = days.setdefault(day, [0, 0])
+        cell[0] += 1
+        cell[1] += w
+        months[day[:7]] = months.get(day[:7], 0) + 1
+        dow[dt.weekday()] += 1
+        hours[dt.hour] += 1
+        day_hour[dt.weekday()][dt.hour] += 1
+        t = r['media_type'] or 'text'
+        types[t] = types.get(t, 0) + 1
+        replies += 1 if r['parent_id'] else 0
+        prompts += 1 if r['prompt'] else 0
+        stamps.append(dt)
+
+    active = sorted(datetime.strptime(d, '%Y-%m-%d').date() for d in days)
+    active_set = set(active)
+
+    # Daily streak: counts back from today, or from yesterday if today is empty.
+    streak = 0
+    cur = today if today in active_set else today - timedelta(days=1)
+    while cur in active_set:
+        streak += 1
+        cur -= timedelta(days=1)
+
+    # Weekly streak: consecutive weeks with WEEKLY_GOAL_DAYS+ writing days. This
+    # week only adds to it once it qualifies; until then it can't break it.
+    week_days: dict = {}
+    for d in active:
+        week_days.setdefault(_week_start(d), set()).add(d)
+    this_week = _week_start(today)
+    this_week_days = sorted(week_days.get(this_week, set()))
+    wk_streak = 1 if len(this_week_days) >= WEEKLY_GOAL_DAYS else 0
+    wk = this_week - timedelta(days=7)
+    while len(week_days.get(wk, ())) >= WEEKLY_GOAL_DAYS:
+        wk_streak += 1
+        wk -= timedelta(days=7)
+    longest_wk = run = 0
+    first_week = _week_start(active[0])
+    wk = first_week
+    while wk <= this_week:
+        run = run + 1 if len(week_days.get(wk, ())) >= WEEKLY_GOAL_DAYS else 0
+        longest_wk = max(longest_wk, run)
+        wk += timedelta(days=7)
+    total_weeks = (this_week - first_week).days // 7 + 1
+    good_weeks = sum(1 for s in week_days.values() if len(s) >= WEEKLY_GOAL_DAYS)
+
+    # Bursts: 3+ ideas with gaps of at most 30 minutes.
+    bursts = max_burst = burst_ideas = 0
+    start = 0
+    for i in range(1, len(stamps) + 1):
+        if i == len(stamps) or (stamps[i] - stamps[i - 1]).total_seconds() > 1800:
+            n = i - start
+            if n >= 3:
+                bursts += 1
+                burst_ideas += n
+                max_burst = max(max_burst, n)
+            start = i
+
+    last_week = this_week - timedelta(days=7)
+    this_count = sum(days[d.isoformat()][0] for d in active if d >= this_week)
+    last_count = sum(days[d.isoformat()][0] for d in active if last_week <= d < this_week)
+    first_day = active[0]
+    span = max(1, (today - first_day).days)
+    best_month = max(months.items(), key=lambda kv: kv[1])
+
+    return jsonify({
+        'empty': False,
+        'today': today.isoformat(),
+        'total': len(rows),
+        'total_words': total_words,
+        'since': first_day.isoformat(),
+        'active_days': len(active),
+        'avg_per_day': round(len(rows) / span, 1),
+        'streak': streak,
+        'longest_streak': _longest_run(active),
+        'weekly': {
+            'goal': WEEKLY_GOAL_DAYS,
+            'streak': wk_streak,
+            'longest': longest_wk,
+            'this_week_days': [d.isoformat() for d in this_week_days],
+            'week_start': this_week.isoformat(),
+            'good_weeks': good_weeks,
+            'total_weeks': total_weeks,
+        },
+        'this_week': this_count,
+        'last_week': last_count,
+        'days': days,
+        'dow': dow,
+        'hours': hours,
+        'day_hour': day_hour,
+        'types': types,
+        'best_month': {'month': best_month[0], 'count': best_month[1]},
+        'bursts': {'count': bursts, 'max': max_burst,
+                   'avg': round(burst_ideas / bursts, 1) if bursts else 0},
+        'replies': replies,
+        'prompts_answered': prompts,
+    }), 200
+
+
+def _month_bounds(month: str):
+    y, m = map(int, month.split('-'))
+    start = date(y, m, 1)
+    end = date(y + (m == 12), m % 12 + 1, 1)
+    return start, end
+
+
+def _snippet(text, n=280):
+    text = (text or '').strip()
+    return text if len(text) <= n else text[:n].rsplit(' ', 1)[0] + '…'
+
+
+@app.route('/stats/wrapped', methods=['GET'])
+def stats_wrapped():
+    """A month in review: ?month=YYYY-MM (default: last month in the first week
+    of a month, otherwise this month so far). Also lists the months available."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    today = datetime.now(VANCOUVER_TZ).date()
+    month = request.args.get('month', '')
+    if not re.match(r'^\d{4}-(0[1-9]|1[0-2])$', month):
+        ref = today.replace(day=1) - timedelta(days=1) if today.day <= 7 else today
+        month = ref.strftime('%Y-%m')
+    start, end = _month_bounds(month)
+    prev_start = (start - timedelta(days=1)).replace(day=1)
+
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT DISTINCT substr(timestamp, 1, 7) FROM ideas WHERE user_id = ? ORDER BY 1 DESC",
+        (user_id,),
+    )
+    available = [r[0] for r in cursor.fetchall()]
+    rows = _load_user_rows(cursor, user_id, 'AND timestamp >= ? AND timestamp < ?',
+                           (prev_start.isoformat(), end.isoformat()))
+    cur_rows = [r for r in rows if r['timestamp'] >= start.isoformat()]
+    prev_rows = [r for r in rows if r['timestamp'] < start.isoformat()]
+
+    mood = None
+    cursor.execute(
+        "SELECT mood_value, label FROM moods WHERE user_id = ? AND timestamp >= ? AND timestamp < ?",
+        (user_id, start.isoformat(), end.isoformat()),
+    )
+    mrows = cursor.fetchall()
+    if mrows:
+        labels: dict[str, int] = {}
+        for m in mrows:
+            if m['label']:
+                labels[m['label']] = labels.get(m['label'], 0) + 1
+        avg = sum(m['mood_value'] for m in mrows) / len(mrows)
+        mood = {
+            'count': len(mrows),
+            'average': round(avg, 1),
+            'average_label': MOOD_LABELS[max(1, min(7, round(avg)))],
+            'top_label': max(labels.items(), key=lambda kv: kv[1])[0] if labels else None,
+        }
+
+    ids = [r['id'] for r in cur_rows]
+    top_tags = []
+    if ids:
+        ph = ','.join('?' * len(ids))
+        cursor.execute(
+            f"""SELECT t.name, t.color, COUNT(*) AS n FROM idea_tags it
+                JOIN tags t ON t.id = it.tag_id
+                WHERE it.idea_id IN ({ph}) GROUP BY t.id ORDER BY n DESC LIMIT 3""",
+            ids,
+        )
+        top_tags = [{'name': r['name'], 'color': r['color'], 'count': r['n']} for r in cursor.fetchall()]
+    conn.close()
+
+    def summarize(rs):
+        return {'ideas': len(rs), 'words': sum(_word_count(r['content']) for r in rs)}
+
+    base = {
+        'month': month,
+        'available': available,
+        'is_current': start <= today < end,
+        'previous': summarize(prev_rows),
+    }
+    if not cur_rows:
+        return jsonify({**base, 'empty': True}), 200
+
+    per_day: dict[str, list[int]] = {}
+    dow = [0] * 7
+    parts = {'morning': 0, 'afternoon': 0, 'evening': 0, 'night': 0}
+    texts = []
+    for r in cur_rows:
+        day = r['timestamp'][:10]
+        w = _word_count(r['content'])
+        cell = per_day.setdefault(day, [0, 0])
+        cell[0] += 1
+        cell[1] += w
+        d = datetime.strptime(day, '%Y-%m-%d').date()
+        dow[d.weekday()] += 1
+        h = int(r['timestamp'][11:13] or 0)
+        parts['morning' if 5 <= h < 12 else 'afternoon' if h < 17 and h >= 12
+              else 'evening' if 17 <= h < 22 else 'night'] += 1
+        if (r['content'] or '').strip():
+            texts.append((r, w))
+
+    busiest = max(per_day.items(), key=lambda kv: (kv[1][0], kv[1][1]))
+    longest = max(texts, key=lambda t: t[1]) if texts else None
+
+    def note(r, w=None):
+        return {'id': r['id'], 'timestamp': r['timestamp'], 'snippet': _snippet(r['content']),
+                'words': w if w is not None else _word_count(r['content'])}
+
+    days_in_scope = ((min(today, end - timedelta(days=1)) if start <= today < end
+                      else end - timedelta(days=1)) - start).days + 1
+    return jsonify({
+        **base,
+        'empty': False,
+        **summarize(cur_rows),
+        'active_days': len(per_day),
+        'days_in_month': days_in_scope,
+        'longest_run': _longest_run(sorted(datetime.strptime(d, '%Y-%m-%d').date() for d in per_day)),
+        'per_day': per_day,
+        'busiest_day': {'date': busiest[0], 'ideas': busiest[1][0], 'words': busiest[1][1]},
+        'top_weekday': max(range(7), key=lambda i: dow[i]),  # Monday = 0
+        'time_of_day': max(parts.items(), key=lambda kv: kv[1])[0],
+        'mood': mood,
+        'top_tags': top_tags,
+        'starred': sum(1 for r in cur_rows if r['starred']),
+        'replies': sum(1 for r in cur_rows if r['parent_id']),
+        'prompts_answered': sum(1 for r in cur_rows if r['prompt']),
+        'longest_note': note(*longest) if longest else None,
+        'first_note': note(texts[0][0]) if texts else None,
+        'last_note': note(texts[-1][0]) if len(texts) > 1 else None,
+    }), 200
+
+
+# --- Time capsules -----------------------------------------------------------
+
+CAPSULE_MAX_DAYS = 3660
+NTFY_URL = os.environ.get('NTFY_URL', 'https://ntfy.sh').rstrip('/')
+APP_URL = os.environ.get('APP_URL', 'https://ardi.tail351339.ts.net').rstrip('/')
+_TOPIC_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+
+
+def _pretty_date(iso_day: str) -> str:
+    d = datetime.strptime(iso_day[:10], '%Y-%m-%d')
+    return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+
+def open_due_capsules(conn, user_id=None):
+    """Turn every capsule whose day has come into an ordinary note.
+
+    The note keeps the time it was written, and its prompt line says it was a
+    capsule. BEGIN IMMEDIATE makes the check-and-insert atomic, so the cron
+    notifier and a request opening the same capsule can't both insert it.
+    Returns the number opened.
+    """
+    today = datetime.now(VANCOUVER_TZ).date().isoformat()
+    cur = conn.cursor()
+    q = 'SELECT * FROM capsules WHERE idea_id IS NULL AND unlock_on <= ?'
+    args = [today]
+    if user_id is not None:
+        q += ' AND user_id = ?'
+        args.append(user_id)
+    if not cur.execute(q + ' LIMIT 1', args).fetchone():
+        return 0  # the common case: no write lock taken
+    cur.execute('BEGIN IMMEDIATE')
+    rows = cur.execute(q, args).fetchall()
+    for r in rows:
+        label = f"📬 Time capsule, sealed {_pretty_date(r['created_at'])}"
+        prompt = f"{label} · {r['prompt']}"[:500] if r['prompt'] else label
+        cur.execute(
+            'INSERT INTO ideas (content, timestamp, user_id, prompt) VALUES (?, ?, ?, ?)',
+            (r['content'], r['created_at'], r['user_id'], prompt),
+        )
+        cur.execute('UPDATE capsules SET idea_id = ? WHERE id = ?', (cur.lastrowid, r['id']))
+    conn.commit()
+    return len(rows)
+
+
+def ntfy_send(topic: str, title: str, message: str, click: str | None = None, tags=None) -> bool:
+    """Publish one notification. Never includes note text, only nudges."""
+    body = {'topic': topic, 'title': title, 'message': message}
+    if click:
+        body['click'] = click
+    if tags:
+        body['tags'] = list(tags)
+    req = urllib.request.Request(
+        NTFY_URL, data=json.dumps(body).encode(), method='POST',
+        headers={'Content-Type': 'application/json', 'User-Agent': 'ThinkTank/1.0'},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return 200 <= resp.status < 300
+    except Exception as e:  # network blips: the cron retries next run
+        print(f"ntfy send failed: {e}", flush=True)
+        return False
+
+
+@app.route('/capsules', methods=['POST'])
+def create_capsule():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    content = data.get('content')
+    if not isinstance(content, str) or not content.strip():
+        return jsonify({'error': 'A capsule needs some writing.'}), 400
+    if len(content) > 50000:
+        return jsonify({'error': 'Too long.'}), 400
+    today = datetime.now(VANCOUVER_TZ).date()
+    try:
+        unlock = datetime.strptime(str(data.get('unlock_on')), '%Y-%m-%d').date()
+    except ValueError:
+        return jsonify({'error': 'unlock_on must be YYYY-MM-DD'}), 400
+    if unlock <= today or (unlock - today).days > CAPSULE_MAX_DAYS:
+        return jsonify({'error': 'Pick a day between tomorrow and 10 years from now.'}), 400
+    prompt = data.get('prompt')
+    prompt = prompt.strip()[:400] if isinstance(prompt, str) and prompt.strip() else None
+    now = datetime.now(VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        'INSERT INTO capsules (user_id, content, prompt, created_at, unlock_on) VALUES (?, ?, ?, ?, ?)',
+        (user_id, content, prompt, now, unlock.isoformat()),
+    )
+    cid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return jsonify({'id': cid, 'unlock_on': unlock.isoformat(), 'created_at': now}), 201
+
+
+@app.route('/capsules', methods=['GET'])
+def list_capsules():
+    """Sealed capsules (dates only, never their text) and opened-but-unread ones."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    open_due_capsules(conn, user_id)
+    cur = conn.cursor()
+    sealed = cur.execute(
+        'SELECT id, created_at, unlock_on FROM capsules WHERE user_id = ? AND idea_id IS NULL ORDER BY unlock_on',
+        (user_id,),
+    ).fetchall()
+    fresh = cur.execute(
+        'SELECT id, idea_id, created_at, unlock_on FROM capsules '
+        'WHERE user_id = ? AND idea_id IS NOT NULL AND seen = 0 ORDER BY unlock_on',
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return jsonify({
+        'sealed': [dict(r) for r in sealed],
+        'opened': [dict(r) for r in fresh],
+    }), 200
+
+
+@app.route('/capsules/<int:capsule_id>/seen', methods=['POST'])
+def capsule_seen(capsule_id):
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    conn.execute('UPDATE capsules SET seen = 1 WHERE id = ? AND user_id = ? AND idea_id IS NOT NULL',
+                 (capsule_id, user_id))
+    conn.commit()
+    conn.close()
+    return jsonify({'ok': True}), 200
+
+
+# --- Notifications (ntfy) ----------------------------------------------------
+
+@app.route('/notify/settings', methods=['GET'])
+def get_notify_settings():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    r = conn.execute('SELECT topic, remind, remind_hour FROM notify_settings WHERE user_id = ?',
+                     (user_id,)).fetchone()
+    conn.close()
+    return jsonify({
+        'server': NTFY_URL,
+        'topic': r['topic'] if r else None,
+        'remind': bool(r['remind']) if r else True,
+        'remind_hour': r['remind_hour'] if r else None,
+    }), 200
+
+
+@app.route('/notify/settings', methods=['POST'])
+def save_notify_settings():
+    """{generate: true} makes a fresh random topic; {topic: null} turns it off."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    conn = get_conn()
+    r = conn.execute('SELECT topic, remind, remind_hour FROM notify_settings WHERE user_id = ?',
+                     (user_id,)).fetchone()
+    topic = r['topic'] if r else None
+    remind = bool(r['remind']) if r else True
+    remind_hour = r['remind_hour'] if r else None
+    if data.get('generate'):
+        topic = 'tt-' + secrets.token_urlsafe(18).replace('-', 'x').replace('_', 'y')
+    elif 'topic' in data:
+        t = data.get('topic')
+        if t is None or t == '':
+            topic = None
+        elif isinstance(t, str) and _TOPIC_RE.match(t):
+            topic = t
+        else:
+            conn.close()
+            return jsonify({'error': 'Topic: 8–64 letters, numbers, - or _.'}), 400
+    if 'remind' in data:
+        remind = bool(data.get('remind'))
+    if 'remind_hour' in data:
+        h = data.get('remind_hour')
+        if h is None:
+            remind_hour = None  # back to "the hour you usually write"
+        elif isinstance(h, int) and not isinstance(h, bool) and 0 <= h <= 23:
+            remind_hour = h
+        else:
+            conn.close()
+            return jsonify({'error': 'remind_hour: 0-23 or null.'}), 400
+    conn.execute(
+        'INSERT INTO notify_settings (user_id, topic, remind, remind_hour) VALUES (?, ?, ?, ?) '
+        'ON CONFLICT(user_id) DO UPDATE SET topic = excluded.topic, remind = excluded.remind, '
+        'remind_hour = excluded.remind_hour',
+        (user_id, topic, int(remind), remind_hour),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({'server': NTFY_URL, 'topic': topic, 'remind': remind, 'remind_hour': remind_hour}), 200
+
+
+@app.route('/notify/test', methods=['POST'])
+def notify_test():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    r = conn.execute('SELECT topic FROM notify_settings WHERE user_id = ?', (user_id,)).fetchone()
+    conn.close()
+    if not r or not r['topic']:
+        return jsonify({'error': 'Turn notifications on first.'}), 400
+    ok = ntfy_send(r['topic'], 'Think Tank', 'Notifications are working ✍️', click=APP_URL)
+    return (jsonify({'ok': True}), 200) if ok else (jsonify({'error': 'Could not reach ntfy.'}), 502)
+
+
 CAPTURED_AT_MAX_AGE_DAYS = 30
 
 
@@ -1335,9 +2124,20 @@ def create_idea():
     except (TypeError, ValueError):
         pass
 
+    prompt = data.get('prompt')
+    prompt = prompt.strip()[:500] if isinstance(prompt, str) and prompt.strip() else None
+    parent_id = data.get('parent_id')
+    if not isinstance(parent_id, int) or isinstance(parent_id, bool):
+        parent_id = None
+
     try:
         conn = get_conn()
         cursor = conn.cursor()
+
+        if parent_id is not None:
+            cursor.execute('SELECT 1 FROM ideas WHERE id = ? AND user_id = ?', (parent_id, user_id))
+            if cursor.fetchone() is None:
+                parent_id = None  # never link to someone else's note; still save the reply
 
         # Validated before the insert so a bad tag id costs nothing — the idea
         # is never written, matching the "nothing partially applied" rule in
@@ -1371,9 +2171,9 @@ def create_idea():
         vancouver_time = _capture_timestamp(data.get('captured_at') if client_id else None)
         try:
             cursor.execute(
-                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id)
+                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id, parent_id, prompt) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id, parent_id, prompt)
             )
         except sqlite3.IntegrityError:
             # Two copies of the same capture raced; the unique index let one in.
@@ -1399,14 +2199,6 @@ def create_idea():
                 args=(idea_id, latitude, longitude),
                 daemon=True,
             ).start()
-
-        # Fire-and-forget embedding so the idea becomes semantically findable.
-        # Never blocks the capture response.
-        threading.Thread(
-            target=_embed_idea_async,
-            args=(idea_id, content),
-            daemon=True,
-        ).start()
 
         return jsonify({
             'id': idea_id,
@@ -1666,7 +2458,7 @@ def get_idea(idea_id):
 
         cursor.execute('''
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                   i.latitude, i.longitude, i.location_name,
+                   i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    c.name as category_name, c.color as category_color,
                    u.username as owner_username,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
@@ -1736,15 +2528,6 @@ def update_idea(idea_id):
 
         conn.commit()
         conn.close()
-
-        # Edited content makes the stored embedding stale. Re-embed off the
-        # request path. Skipped when only category_id changed.
-        if 'content' in data:
-            threading.Thread(
-                target=_embed_idea_async,
-                args=(idea_id, data['content']),
-                daemon=True,
-            ).start()
 
         return jsonify({'message': 'Idea updated.'}), 200
     except Exception as e:
@@ -1835,200 +2618,6 @@ def star_idea(idea_id):
         return jsonify({'error': str(e)}), 500
 
 
-# Cached embedding matrix. Rebuilt lazily on first search and after any write.
-# Safe as module state because gunicorn runs a single worker (see CLAUDE.md).
-_embed_cache = None  # tuple[np.ndarray (N, D), list[int] ids, list[int] user_ids] | None
-_embed_cache_lock = threading.Lock()
-
-
-def _invalidate_embedding_cache():
-    """Drop the cached matrix so the next search reloads from SQLite.
-
-    Reloading all 2461 vectors costs ~50ms and happens at most once per capture,
-    off the request path. Chosen over in-place appends because it cannot drift
-    out of sync with the database.
-    """
-    global _embed_cache
-    with _embed_cache_lock:
-        _embed_cache = None
-
-
-def _load_embedding_matrix():
-    """Return (matrix, ids, user_ids), loading from SQLite on a cold cache.
-
-    Returns (None, [], []) when no idea has an embedding yet — the caller must
-    treat that as "no semantic results", not an error.
-    """
-    global _embed_cache
-    with _embed_cache_lock:
-        if _embed_cache is not None:
-            return _embed_cache
-
-        conn = get_conn()
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute(
-            'SELECT id, user_id, embedding FROM ideas '
-            'WHERE embedding IS NOT NULL ORDER BY id'
-        )
-        rows = cursor.fetchall()
-        conn.close()
-
-        if not rows:
-            _embed_cache = (None, [], [])
-            return _embed_cache
-
-        matrix = _unpack_embeddings([r['embedding'] for r in rows])
-        ids = [r['id'] for r in rows]
-        user_ids = [r['user_id'] for r in rows]
-        _embed_cache = (matrix, ids, user_ids)
-        return _embed_cache
-
-
-SEMANTIC_SIMILARITY_FLOOR = 0.35
-
-
-@app.route('/search', methods=['POST'])
-def semantic_search():
-    """Find ideas by meaning rather than wording.
-
-    Degrades to an empty result set — never a non-200 — whenever the local
-    embedding service is unavailable, so the text search sitting above these
-    results in the UI is never affected by an Ollama problem.
-    """
-    user_id = get_user_id()
-    if user_id is None:
-        return jsonify({'error': 'Unauthorized'}), 401
-
-    data = request.get_json(silent=True) or {}
-    query = (data.get('query') or '').strip()
-    if not query:
-        return jsonify({'results': []}), 200
-
-    try:
-        limit = int(data.get('limit', 10))
-    except (TypeError, ValueError):
-        limit = 10
-    limit = max(1, min(limit, 50))
-
-    exclude_ids = set()
-    for raw in (data.get('exclude_ids') or []):
-        try:
-            exclude_ids.add(int(raw))
-        except (TypeError, ValueError):
-            continue
-
-    # Restrict the candidate set to one tag. Resolved to an id set up front so
-    # the scoring loop below stays a plain membership check against the
-    # in-memory matrix — no extra query per candidate.
-    tag_filter_ids = None
-    if data.get('tag_id') is not None:
-        try:
-            tag_id = int(data['tag_id'])
-        except (TypeError, ValueError):
-            return jsonify({'results': []}), 200
-        conn = get_conn()
-        rows = conn.execute(
-            'SELECT it.idea_id FROM idea_tags it JOIN tags t ON t.id = it.tag_id '
-            'WHERE it.tag_id = ? AND t.user_id = ?',
-            (tag_id, user_id),
-        ).fetchall()
-        conn.close()
-        tag_filter_ids = {r[0] for r in rows}
-        if not tag_filter_ids:
-            return jsonify({'results': []}), 200
-
-    matrix, ids, user_ids = _load_embedding_matrix()
-    if matrix is None:
-        return jsonify({'results': []}), 200
-
-    try:
-        query_vec = np.frombuffer(_pack_embedding(_ollama_embed([query])[0]), dtype=np.float32)
-    except Exception as e:
-        app.logger.warning(f'Semantic search unavailable: {e}')
-        return jsonify({'results': []}), 200
-
-    if query_vec.shape[0] != matrix.shape[1]:
-        app.logger.warning(
-            f'Embedding dimension mismatch: query {query_vec.shape[0]} vs stored '
-            f'{matrix.shape[1]}. Re-run backfill_embeddings.py.'
-        )
-        return jsonify({'results': []}), 200
-
-    # Both sides are L2-normalized at pack time, so the dot product IS cosine.
-    scores = matrix @ query_vec
-
-    candidates = []
-    for pos, score in enumerate(scores):
-        if user_ids[pos] != user_id:
-            continue
-        if ids[pos] in exclude_ids:
-            continue
-        if tag_filter_ids is not None and ids[pos] not in tag_filter_ids:
-            continue
-        if float(score) < SEMANTIC_SIMILARITY_FLOOR:
-            continue
-        candidates.append((float(score), ids[pos]))
-
-    candidates.sort(reverse=True)
-    top = candidates[:limit]
-    if not top:
-        return jsonify({'results': []}), 200
-
-    top_ids = [i for _, i in top]
-    score_by_id = {i: s for s, i in top}
-
-    conn = get_conn()
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    placeholders = ','.join('?' * len(top_ids))
-    cursor.execute(f'''
-        SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred,
-               i.category_id, i.latitude, i.longitude, i.location_name,
-               c.name as category_name, c.color as category_color,
-               u.username as owner_username,
-               CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
-        FROM ideas i
-        LEFT JOIN categories c ON i.category_id = c.id
-        LEFT JOIN users u ON i.user_id = u.id
-        LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-        WHERE i.id IN ({placeholders})
-    ''', top_ids)
-    rows = cursor.fetchall()
-
-    media_by_idea = {}
-    cursor.execute(
-        f'SELECT id, idea_id, filename, original_name, media_type, file_size '
-        f'FROM idea_media WHERE idea_id IN ({placeholders})',
-        top_ids
-    )
-    for m in cursor.fetchall():
-        media_by_idea.setdefault(m['idea_id'], []).append({
-            'id': m['id'],
-            'filename': m['filename'],
-            'media_type': m['media_type'],
-            'file_size': m['file_size'],
-            'url': f"/api/flask/uploads/{m['filename']}"
-        })
-
-    tags_by_idea = _tags_for_ideas(cursor, top_ids)
-    conn.close()
-
-    by_id = {}
-    for row in rows:
-        item = _serialize_idea(
-            row,
-            media_by_idea.get(row['id'], []),
-            tags_by_idea.get(row['id'], []),
-        )
-        item['similarity'] = score_by_id[row['id']]
-        by_id[row['id']] = item
-
-    # Preserve similarity ordering — the IN () query returns rows in rowid order.
-    results = [by_id[i] for i in top_ids if i in by_id]
-    return jsonify({'results': results}), 200
-
-
 @app.route('/upload', methods=['POST'])
 def upload_file():
     if 'file' not in request.files:
@@ -2052,6 +2641,8 @@ def upload_file():
     if not content_type or content_type == 'application/octet-stream':
         guessed, _ = mimetypes.guess_type(file.filename)
         content_type = guessed or ''
+    if is_heic(file.filename, content_type):
+        content_type = 'image/heic'  # mimetypes doesn't know .heic on every Python
 
     if not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
         return jsonify({'error': f'File type not allowed: {content_type or "unknown"}'}), 400
@@ -2081,6 +2672,17 @@ def upload_file():
 
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         file.save(filepath)
+
+        if content_type == 'image/heic' and HEIC_SUPPORTED:
+            jpeg_filename = os.path.splitext(stored_filename)[0] + '.jpg'
+            jpeg_path = os.path.join('uploads', jpeg_filename)
+            try:
+                convert_heic_to_jpeg(filepath, jpeg_path)
+                stored_filename, filepath, content_type = jpeg_filename, jpeg_path, 'image/jpeg'
+            except Exception:
+                # Keep the HEIC as-is rather than lose the photo; Safari can still show it.
+                app.logger.exception('HEIC conversion failed for %s', stored_filename)
+
         file_size = os.path.getsize(filepath)
 
         if file.filename == 'sketch.png':
@@ -2131,515 +2733,6 @@ def upload_file():
     except Exception:
         app.logger.exception('upload failed')
         return jsonify({'error': 'Upload failed.'}), 500
-
-
-@app.route('/transcribe', methods=['POST'])
-def transcribe_audio():
-    if _openai_client is None:
-        return jsonify({'error': 'Transcription not configured.'}), 503
-
-    data = request.get_json(silent=True) or {}
-    idea_id = data.get('idea_id')
-    if not idea_id:
-        return jsonify({'error': 'idea_id is required.'}), 400
-
-    user_id = get_user_id()
-
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute('SELECT user_id, content FROM ideas WHERE id = ?', (idea_id,))
-    row = cursor.fetchone()
-    if not row or row[0] != user_id:
-        conn.close()
-        return jsonify({'error': 'Idea not found.'}), 404
-    current_content = row[1] or ''
-
-    cursor.execute(
-        "SELECT filename FROM idea_media WHERE idea_id = ? AND media_type = 'audio' ORDER BY id DESC LIMIT 1",
-        (idea_id,),
-    )
-    mrow = cursor.fetchone()
-    if not mrow:
-        conn.close()
-        return jsonify({'error': 'No audio attached to this idea.'}), 404
-
-    filepath = os.path.join('uploads', mrow[0])
-    if not os.path.exists(filepath):
-        conn.close()
-        return jsonify({'error': 'Audio file missing on disk.'}), 404
-
-    try:
-        with open(filepath, 'rb') as f:
-            result = _openai_client.audio.transcriptions.create(
-                model='whisper-1',
-                file=f,
-            )
-        text = (getattr(result, 'text', '') or '').strip()
-    except Exception as e:
-        conn.close()
-        return jsonify({'error': f'Transcription failed: {e}'}), 500
-
-    if not text:
-        conn.close()
-        return jsonify({'error': 'Empty transcription.'}), 500
-
-    if current_content.strip():
-        new_content = f"{current_content}\n\n{text}"
-    else:
-        new_content = text
-
-    cursor.execute('UPDATE ideas SET content = ? WHERE id = ?', (new_content, idea_id))
-    conn.commit()
-    conn.close()
-
-    threading.Thread(
-        target=_embed_idea_async,
-        args=(idea_id, new_content),
-        daemon=True,
-    ).start()
-
-    return jsonify({'id': idea_id, 'content': new_content, 'transcription': text}), 200
-
-
-# --- Daily-summary job state machine ---
-# One job per (user_id, date_str). States and the only legal transitions:
-#
-#   idle ──start──▶ PENDING ──success──▶ idle     (row written to daily_summaries)
-#                      │
-#                      └────failure──▶ FAILED ──read by GET, or a new start──▶ idle/PENDING
-#
-# "idle" is the absence of an entry. Every transition goes through the three
-# functions below, so a job can never be started twice or left half-recorded.
-SUMMARY_PENDING = 'pending'
-SUMMARY_FAILED = 'failed'
-
-
-class SummaryJobs:
-    """The state machine above, and nothing else: no threads, no I/O. Keeping it
-    free of side effects is what lets verify_machines.py explore every
-    interleaving of requests and workers against this exact class."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._jobs: dict = {}  # key -> (state, error_message | None)
-
-    def start(self, key) -> bool:
-        """idle|FAILED -> PENDING. False (no change) if already PENDING: the
-        caller must then NOT launch a worker."""
-        with self._lock:
-            if self._jobs.get(key, (None, None))[0] == SUMMARY_PENDING:
-                return False
-            self._jobs[key] = (SUMMARY_PENDING, None)
-            return True
-
-    def finish(self, key, error: str | None = None) -> None:
-        """PENDING -> idle on success, PENDING -> FAILED when an error is given."""
-        with self._lock:
-            if error is None:
-                self._jobs.pop(key, None)
-            else:
-                self._jobs[key] = (SUMMARY_FAILED, error)
-
-    def poll(self, key) -> tuple:
-        """(state, error) for the client. Reading FAILED consumes it
-        (FAILED -> idle) so an error is reported exactly once."""
-        with self._lock:
-            state, error = self._jobs.get(key, (None, None))
-            if state == SUMMARY_FAILED:
-                self._jobs.pop(key, None)
-        return state, error
-
-
-_summary_jobs = SummaryJobs()
-
-
-def _start_summary_job(user_id, date_str, prompt, model, idea_count) -> bool:
-    """Launch the worker iff the machine allows it. Returns False (and does
-    nothing) if a job for this user and date is already running."""
-    if not _summary_jobs.start((user_id, date_str)):
-        return False
-    threading.Thread(
-        target=_run_summary_job,
-        args=(user_id, date_str, prompt, model, idea_count),
-        daemon=True,
-    ).start()
-    return True
-
-
-def _finish_summary_job(key, error: str | None = None) -> None:
-    _summary_jobs.finish(key, error)
-
-
-def _poll_summary_job(key) -> tuple:
-    return _summary_jobs.poll(key)
-
-
-def _build_summary_prompt(ideas_blob: str, moods_blob: str = '') -> str:
-    """Build the Ollama prompt for daily summaries. Optimised for small models
-    (llama3.2:3b) — one-shot example, explicit structure, low instruction density."""
-    mood_section = f"\nMood check-ins:\n{moods_blob}\n" if moods_blob else ""
-    return (
-        "You are summarizing someone's personal journal entries from one day.\n\n"
-        "Rules:\n"
-        "1. Write exactly 2-3 sentences in second person ('you').\n"
-        "2. Describe what happened — activities, thoughts, conversations, and events — in the order they occurred.\n"
-        "3. If mood check-ins are provided, weave the moods in as facts ('you were feeling stressed around 2pm').\n"
-        "4. Do NOT interpret, analyse, or connect the dots. Do not say what something 'helped with', "
-        "'contributed to', or 'reflects'. Just describe what occurred.\n"
-        "5. Only describe what is literally written. Do not invent or assume anything. "
-        "Never say something is 'about' a person or topic unless those exact words appear in the entry — "
-        "if a name or thing appears in an entry, say it appeared or was mentioned, not that the entry was 'about' it.\n"
-        "6. No headings, no bullet points, no preamble. Just the paragraph.\n\n"
-        "Example input:\n"
-        "Ideas:\n"
-        "- [09:15] woke up feeling decent, had coffee\n"
-        "- [11:30] meeting with tom about the project timeline, we agreed to push it back a week\n"
-        "- [14:00] feeling anxious about the deadline still\n"
-        "- [20:00] went for a run, cleared my head\n\n"
-        "Mood check-ins:\n"
-        "- [09:00] Slightly Pleasant · Hopeful\n"
-        "- [14:00] Unpleasant · Stressed\n"
-        "- [20:30] Pleasant · Relieved\n\n"
-        "Example output:\n"
-        "You started the day hopeful with coffee, then had a meeting with Tom mid-morning where you agreed to push the project timeline back a week. "
-        "By the afternoon you were anxious and in a stressed mood, but you ended the day with a run.\n\n"
-        f"Now summarize this day:\n\nIdeas:\n{ideas_blob}{mood_section}"
-    )
-
-
-def _run_summary_job(user_id, date_str, prompt, model, idea_count):
-    key = (user_id, date_str)
-    try:
-        summary = _ollama_chat(prompt, model)
-        if not summary:
-            _finish_summary_job(key, 'Empty summary.')
-            return
-        conn = get_conn()
-        try:
-            cursor = conn.cursor()
-            created_at = datetime.now(VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
-            cursor.execute(
-                'INSERT OR REPLACE INTO daily_summaries (user_id, date, content, idea_count, model, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                (user_id, date_str, summary, idea_count, model, created_at),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-        _finish_summary_job(key)
-    except Exception as e:
-        _finish_summary_job(key, str(e))
-
-
-def _ollama_chat(prompt: str, model: str) -> str:
-    """Call local Ollama /api/chat and return the assistant's text.
-    Raises RuntimeError on any transport/parse failure."""
-    import urllib.request
-    import urllib.error
-    url = os.environ.get('OLLAMA_URL', 'http://ollama:11434').rstrip('/') + '/api/chat'
-    payload = json.dumps({
-        'model': model,
-        'messages': [{'role': 'user', 'content': prompt}],
-        'stream': False,
-        # Keep model resident for 30 min after each call — avoids the cold-start
-        # penalty (model weights take ~15-30s to load into RAM on CPU) when the
-        # user hits the summary button twice in one session.
-        'keep_alive': '30m',
-        'options': {'temperature': 0.5, 'num_ctx': 4096},
-    }).encode('utf-8')
-    req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
-    try:
-        with urllib.request.urlopen(req, timeout=580) as resp:
-            body = json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f'Ollama HTTP {e.code}: {e.read().decode("utf-8", "ignore")[:200]}')
-    except Exception as e:
-        raise RuntimeError(f'Ollama request failed: {e}')
-    msg = (body.get('message') or {}).get('content') or ''
-    return msg.strip()
-
-
-def _ollama_embed(texts: list[str]) -> list[list[float]]:
-    """Embed a batch of texts with the local Ollama embedding model.
-
-    Batching matters for the backfill — one HTTP round trip per idea across 2461
-    ideas would dominate the runtime. Raises RuntimeError on any transport or
-    parse failure; callers decide how to degrade.
-    """
-    import urllib.request
-    import urllib.error
-    url = os.environ.get('OLLAMA_URL', 'http://ollama:11434').rstrip('/') + '/api/embed'
-    model = os.environ.get('OLLAMA_EMBED_MODEL', 'nomic-embed-text')
-    payload = json.dumps({
-        'model': model,
-        'input': texts,
-        # Keep the model resident so back-to-back searches don't pay the ~5s
-        # cold-load penalty on CPU.
-        'keep_alive': '30m',
-    }).encode('utf-8')
-    req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            body = json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f'Ollama embed HTTP {e.code}: {e.read().decode("utf-8", "ignore")[:200]}')
-    except Exception as e:
-        raise RuntimeError(f'Ollama embed request failed: {e}')
-    vectors = body.get('embeddings')
-    if not vectors or len(vectors) != len(texts):
-        raise RuntimeError(f'Ollama embed returned {len(vectors or [])} vectors for {len(texts)} inputs')
-    return vectors
-
-
-def _pack_embedding(vec) -> bytes:
-    """L2-normalize and pack as float32 bytes.
-
-    Normalizing at write time makes cosine similarity a plain dot product at
-    query time — no per-search division, no stored norms.
-    """
-    arr = np.asarray(vec, dtype=np.float32)
-    norm = float(np.linalg.norm(arr))
-    if norm > 0:
-        arr = arr / norm
-    return arr.astype(np.float32).tobytes()
-
-
-def _unpack_embeddings(blobs) -> np.ndarray:
-    """Stack packed float32 blobs into an (N, D) matrix."""
-    return np.stack([np.frombuffer(b, dtype=np.float32) for b in blobs])
-
-
-def _embed_idea_async(idea_id: int, content: str):
-    """Compute and store one idea's embedding. Runs in a daemon thread so a
-    capture never waits on Ollama.
-
-    Never raises: a failure here leaves the idea fully findable by text search,
-    and backfill_embeddings.py picks up anything that was missed.
-    """
-    text = (content or '').strip()
-    if not text:
-        return
-    try:
-        vector = _ollama_embed([text])[0]
-        conn = get_conn()
-        cursor = conn.cursor()
-        # `AND content = ?`: if the idea was edited again while Ollama was busy,
-        # this vector is already stale. Drop it; the newer edit's thread wins
-        # regardless of which one finishes last.
-        cursor.execute(
-            'UPDATE ideas SET embedding = ? WHERE id = ? AND content = ?',
-            (_pack_embedding(vector), idea_id, content),
-        )
-        conn.commit()
-        conn.close()
-        _invalidate_embedding_cache()
-    except Exception as e:
-        app.logger.warning(f'Embedding idea {idea_id} failed: {e}')
-
-
-def _auto_generate_summaries():
-    """End-of-day auto-summary: at 11:59 PM Vancouver time, generate a summary
-    for every user who captured ideas today but hasn't generated one yet."""
-    import time
-    while True:
-        now = datetime.now(VANCOUVER_TZ)
-        target = now.replace(hour=23, minute=59, second=0, microsecond=0)
-        if now >= target:
-            from datetime import timedelta
-            target += timedelta(days=1)
-        sleep_secs = (target - now).total_seconds()
-        time.sleep(sleep_secs)
-
-        date_str = datetime.now(VANCOUVER_TZ).strftime('%Y-%m-%d')
-        model = os.environ.get('OLLAMA_MODEL', 'llama3.2:3b')
-        try:
-            conn = get_conn()
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT DISTINCT user_id FROM ideas WHERE timestamp LIKE ?",
-                (f'{date_str}%',),
-            )
-            user_ids = [r['user_id'] for r in cursor.fetchall()]
-            for uid in user_ids:
-                cursor.execute(
-                    'SELECT 1 FROM daily_summaries WHERE user_id = ? AND date = ?',
-                    (uid, date_str),
-                )
-                if cursor.fetchone():
-                    continue
-                cursor.execute(
-                    "SELECT content, timestamp FROM ideas WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
-                    (uid, f'{date_str}%'),
-                )
-                rows = cursor.fetchall()
-                if not rows:
-                    continue
-                lines = []
-                for r in rows:
-                    text = (r['content'] or '').strip()
-                    if not text:
-                        continue
-                    time_part = (r['timestamp'] or '').split(' ')[1][:5] if ' ' in (r['timestamp'] or '') else ''
-                    lines.append(f"- [{time_part}] {text}")
-                if not lines:
-                    continue
-                ideas_blob = '\n'.join(lines)
-                cursor.execute(
-                    "SELECT mood_value, timestamp, label FROM moods WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
-                    (uid, f'{date_str}%'),
-                )
-                mood_rows = cursor.fetchall()
-                mood_lines = []
-                for m in mood_rows:
-                    time_part = (m['timestamp'] or '').split(' ')[1][:5] if ' ' in (m['timestamp'] or '') else ''
-                    level = MOOD_LABELS.get(m['mood_value'], '')
-                    descriptor = f" · {m['label']}" if m['label'] else ''
-                    mood_lines.append(f"- [{time_part}] {level}{descriptor}")
-                moods_blob = '\n'.join(mood_lines)
-                prompt = _build_summary_prompt(ideas_blob, moods_blob)
-                _start_summary_job(uid, date_str, prompt, model, len(rows))
-            conn.close()
-        except Exception as e:
-            print(f"[auto-summary] Error: {e}")
-
-
-_auto_summary_thread = threading.Thread(target=_auto_generate_summaries, daemon=True)
-_auto_summary_thread.start()
-
-
-@app.route('/summary/daily', methods=['POST'])
-def daily_summary():
-    user_id = get_user_id()
-    if not user_id:
-        return jsonify({'error': 'Unauthorized.'}), 401
-
-    data = request.get_json(silent=True) or {}
-    force = bool(data.get('force'))
-    date_str = data.get('date') or datetime.now(VANCOUVER_TZ).strftime('%Y-%m-%d')
-
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    if not force:
-        cursor.execute(
-            'SELECT content, idea_count, created_at FROM daily_summaries WHERE user_id = ? AND date = ?',
-            (user_id, date_str),
-        )
-        cached = cursor.fetchone()
-        if cached:
-            conn.close()
-            return jsonify({
-                'date': date_str,
-                'summary': cached['content'],
-                'idea_count': cached['idea_count'],
-                'created_at': cached['created_at'],
-                'cached': True,
-            }), 200
-
-    cursor.execute(
-        "SELECT content, timestamp FROM ideas WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
-        (user_id, f'{date_str}%'),
-    )
-    rows = cursor.fetchall()
-    if not rows:
-        conn.close()
-        return jsonify({'error': 'No ideas for this date.'}), 404
-
-    lines = []
-    for r in rows:
-        text = (r['content'] or '').strip()
-        if not text:
-            continue
-        time_part = (r['timestamp'] or '').split(' ')[1][:5] if ' ' in (r['timestamp'] or '') else ''
-        lines.append(f"- [{time_part}] {text}")
-    ideas_blob = '\n'.join(lines)
-
-    cursor.execute(
-        "SELECT mood_value, timestamp, label FROM moods WHERE user_id = ? AND timestamp LIKE ? ORDER BY timestamp ASC",
-        (user_id, f'{date_str}%'),
-    )
-    mood_rows = cursor.fetchall()
-    mood_lines = []
-    for m in mood_rows:
-        time_part = (m['timestamp'] or '').split(' ')[1][:5] if ' ' in (m['timestamp'] or '') else ''
-        level = MOOD_LABELS.get(m['mood_value'], '')
-        descriptor = f" · {m['label']}" if m['label'] else ''
-        mood_lines.append(f"- [{time_part}] {level}{descriptor}")
-    moods_blob = '\n'.join(mood_lines)
-
-    prompt = _build_summary_prompt(ideas_blob, moods_blob)
-
-    model = os.environ.get('OLLAMA_MODEL', 'llama3.2:3b')
-    conn.close()
-
-    # Fire-and-forget: Ollama on CPU can take 30-120s, which exceeds the
-    # gunicorn worker timeout. Run in a daemon thread and let the client poll
-    # GET /summary/daily until the row appears.
-    # No-op if one is already running for this date; either way the client polls.
-    _start_summary_job(user_id, date_str, prompt, model, len(rows))
-
-    return jsonify({
-        'date': date_str,
-        'status': 'pending',
-        'idea_count': len(rows),
-    }), 202
-
-
-@app.route('/summary/daily/all', methods=['GET'])
-def daily_summary_all():
-    user_id = get_user_id()
-    if not user_id:
-        return jsonify({'error': 'Unauthorized.'}), 401
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        'SELECT date, content, idea_count, created_at FROM daily_summaries WHERE user_id = ? ORDER BY date DESC',
-        (user_id,),
-    )
-    rows = [
-        {
-            'date': r['date'],
-            'summary': r['content'],
-            'idea_count': r['idea_count'],
-            'created_at': r['created_at'],
-        }
-        for r in cursor.fetchall()
-    ]
-    conn.close()
-    return jsonify({'summaries': rows}), 200
-
-
-@app.route('/summary/daily', methods=['GET'])
-def daily_summary_get():
-    user_id = get_user_id()
-    if not user_id:
-        return jsonify({'error': 'Unauthorized.'}), 401
-    date_str = request.args.get('date') or datetime.now(VANCOUVER_TZ).strftime('%Y-%m-%d')
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        'SELECT content, idea_count, created_at FROM daily_summaries WHERE user_id = ? AND date = ?',
-        (user_id, date_str),
-    )
-    row = cursor.fetchone()
-    conn.close()
-
-    # Job state is reported alongside any stored summary. During a regenerate the
-    # previous summary still exists, so "a row is present" does not mean "done":
-    # the client must keep polling while `pending` is true.
-    state, error = _poll_summary_job((user_id, date_str))
-    body = {'date': date_str, 'summary': None}
-    if row:
-        body.update({
-            'summary': row['content'],
-            'idea_count': row['idea_count'],
-            'created_at': row['created_at'],
-            'cached': True,
-        })
-    if state == SUMMARY_PENDING:
-        body['pending'] = True
-    elif state == SUMMARY_FAILED:
-        body['error'] = error
-    return jsonify(body), 200
 
 
 def _can_view_upload(filename: str) -> bool:
@@ -3084,17 +3177,27 @@ def upload_avatar():
         return jsonify({'error': 'Empty filename'}), 400
 
     content_type = file.content_type or ''
-    if not content_type.startswith('image/'):
+    heic = is_heic(file.filename, content_type)
+    if not (content_type.startswith('image/') or heic):
         return jsonify({'error': 'Only images allowed'}), 400
 
-    ext_map = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic'}
-    ext = ext_map.get(content_type, 'jpg')
+    ext_map = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif'}
+    # HEIC avatars are stored as JPEG so every browser can show them.
+    ext = 'jpg' if heic else ext_map.get(content_type, 'jpg')
     filename = f"{username}.{ext}"
     filepath = os.path.join('uploads', 'avatars', filename)
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
 
     try:
-        file.save(filepath)
+        if heic and HEIC_SUPPORTED:
+            raw = filepath + '.heic'
+            file.save(raw)
+            try:
+                convert_heic_to_jpeg(raw, filepath)
+            finally:
+                os.remove(raw)
+        else:
+            file.save(filepath)
         conn = get_conn()
         cursor = conn.cursor()
         cursor.execute('UPDATE users SET avatar_filename = ? WHERE id = ?', (filename, user_id))

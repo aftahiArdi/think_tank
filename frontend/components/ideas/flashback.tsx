@@ -3,7 +3,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Shuffle, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { Shuffle, ChevronLeft, ChevronRight, Loader2, Sparkles } from "lucide-react";
+import { openReflect } from "@/lib/reflect-events";
 import type { Idea } from "@/lib/types";
 import { fetchOnThisDay, fetchRandomIdea } from "@/lib/api";
 import { thumbUrl } from "@/lib/utils/thumb";
@@ -129,8 +130,29 @@ export function Flashback(_props: FlashbackProps) {
   // optimistically and let the server decide whether it has anything to return.)
   if (!hasFlashbacks && !randomIdea && !randomLoading) return null;
 
+  // Wrapped is ready for last month during the first week of a new month.
+  const now = new Date();
+  const wrappedMonth = now.getDate() <= 7
+    ? new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString("en-US", { month: "long" })
+    : null;
+
   return (
     <div className="space-y-3 mb-4">
+      {wrappedMonth && (
+        <button
+          onClick={() => openReflect({ type: "wrapped" })}
+          className="w-full flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left active:scale-[0.99] transition-transform"
+          style={{ background: "linear-gradient(120deg, #3b0764, #1e1b4b)", color: "#fff" }}
+        >
+          <Sparkles size={18} />
+          <span className="flex-1">
+            <span className="block text-sm font-semibold">Your {wrappedMonth} Wrapped is ready</span>
+            <span className="block text-[11px] opacity-70">Words, streaks, moods, your deepest dive</span>
+          </span>
+        </button>
+      )}
+
+
       {/* On This Day */}
       {hasFlashbacks && currentFlashback && (
         <div

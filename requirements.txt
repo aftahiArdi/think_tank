@@ -7,3 +7,4 @@ pytz==2025.2
 tzdata==2025.2
 openai>=1.54.0
 numpy>=2.0.0
+pillow-heif>=0.18.0

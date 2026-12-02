@@ -1,39 +1,26 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { searchIdeasText, searchIdeas, fetchIdeas } from "@/lib/api";
-import type { Idea, SearchResult } from "@/lib/types";
+import { searchIdeasText, fetchIdeas } from "@/lib/api";
+import type { Idea } from "@/lib/types";
 
-// Text results land fast enough to feel instant while typing; the semantic call
-// costs an Ollama round trip, so it waits for a real pause. The two run
-// independently — semantic latency never delays the matches above it.
+// Text results land fast enough to feel instant while typing.
 const TEXT_DEBOUNCE_MS = 150;
-const SEMANTIC_DEBOUNCE_MS = 400;
 
 export function useSearch() {
   const [query, setQuery] = useState("");
   const [tagId, setTagId] = useState<number | null>(null);
   const [matches, setMatches] = useState<Idea[]>([]);
-  const [related, setRelated] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [isLoadingRelated, setIsLoadingRelated] = useState(false);
 
   // Monotonic request counters. Responses that resolve out of order are dropped
   // rather than overwriting results from a newer keystroke or tag tap.
   const textSeq = useRef(0);
-  const semanticSeq = useRef(0);
-
-  // Mirrors `matches` so the semantic effect can read the current exclude list
-  // without depending on it — see the note in that effect.
-  const matchesRef = useRef<Idea[]>([]);
-  matchesRef.current = matches;
 
   useEffect(() => {
     const q = query.trim();
 
     if (!q && tagId == null) {
       setMatches([]);
-      setRelated([]);
       setIsSearching(false);
-      setIsLoadingRelated(false);
       return;
     }
 
@@ -60,37 +47,6 @@ export function useSearch() {
     return () => clearTimeout(timer);
   }, [query, tagId]);
 
-  useEffect(() => {
-    const q = query.trim();
-    // No query means nothing to be semantically related *to*, so the browse
-    // case skips this request entirely.
-    if (!q) {
-      setRelated([]);
-      setIsLoadingRelated(false);
-      return;
-    }
-
-    setIsLoadingRelated(true);
-    const seq = ++semanticSeq.current;
-    const timer = setTimeout(async () => {
-      try {
-        // Exclude what text search already surfaced so the two sections never
-        // show the same idea twice. Read through a ref rather than depending on
-        // `matches`: an effect dependency would re-fire the semantic request
-        // every time text results land, doubling Ollama calls per keystroke.
-        const excludeIds = matchesRef.current.map((m) => m.id);
-        const { results } = await searchIdeas(q, excludeIds, 10, tagId);
-        if (seq === semanticSeq.current) setRelated(results);
-      } catch {
-        if (seq === semanticSeq.current) setRelated([]);
-      } finally {
-        if (seq === semanticSeq.current) setIsLoadingRelated(false);
-      }
-    }, SEMANTIC_DEBOUNCE_MS);
-
-    return () => clearTimeout(timer);
-  }, [query, tagId]);
-
   const clear = useCallback(() => {
     setQuery("");
     setTagId(null);
@@ -102,9 +58,7 @@ export function useSearch() {
     tagId,
     setTagId,
     matches,
-    related,
     isSearching,
-    isLoadingRelated,
     clear,
   };
 }

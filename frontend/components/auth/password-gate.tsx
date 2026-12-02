@@ -11,6 +11,7 @@ import {
   registerBiometric,
   setCurrentUsername,
 } from "@/lib/biometric";
+import { restoreSession, saveDeviceToken } from "@/lib/device-token";
 
 export function PasswordGate() {
   const [username, setUsername] = useState("");
@@ -20,10 +21,25 @@ export function PasswordGate() {
   const [showBiometricSetup, setShowBiometricSetup] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const router = useRouter();
+  // If this device was signed in before, sign back in silently instead of
+  // showing the form (iOS can drop a home-screen app's cookies).
+  const [restoring, setRestoring] = useState(true);
 
   useEffect(() => {
     isBiometricAvailable().then(setBiometricAvailable);
-  }, []);
+    let cancelled = false;
+    restoreSession().then((user) => {
+      if (cancelled) return;
+      if (user) {
+        setCurrentUsername(user);
+        router.replace("/");
+        router.refresh();
+      } else {
+        setRestoring(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,6 +53,7 @@ export function PasswordGate() {
     });
 
     if (res.ok) {
+      saveDeviceToken((await res.json().catch(() => ({}))).device);
       setCurrentUsername(username.trim().toLowerCase());
       if (biometricAvailable && !isBiometricEnabled()) {
         setShowBiometricSetup(true);
@@ -69,6 +86,14 @@ export function PasswordGate() {
     router.push("/");
     router.refresh();
   };
+
+  if (restoring) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <p className="text-sm" style={{ color: "var(--muted-foreground)" }}>Signing you back in…</p>
+      </div>
+    );
+  }
 
   if (showBiometricSetup) {
     return (

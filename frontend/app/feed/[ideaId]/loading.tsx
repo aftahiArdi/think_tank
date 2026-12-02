@@ -39,7 +39,7 @@ export default function FeedIdeaLoading() {
         </span>
       </header>
 
-      <div className="max-w-lg mx-auto px-4 pt-5 space-y-4">
+      <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
         {/* Author card */}
         <div
           className="flex items-center gap-3 px-4 py-3 rounded-2xl"

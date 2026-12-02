@@ -5,6 +5,7 @@ import {
   AUTH_COOKIE,
   USER_COOKIE,
   cookieOptions,
+  issueDeviceToken,
   issueToken,
   requestIsHttps,
 } from "@/lib/auth-token";
@@ -73,5 +74,5 @@ export async function POST(request: NextRequest) {
   // Not a secret — the real auth token stays HttpOnly.
   jar.set(USER_COOKIE, username, cookieOptions(isHttps, false));
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, device: await issueDeviceToken(username) });
 }

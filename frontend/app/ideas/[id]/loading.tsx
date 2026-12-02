@@ -43,7 +43,7 @@ export default function IdeaLoading() {
         </span>
       </header>
 
-      <div className="max-w-lg mx-auto px-4 pt-5 space-y-4">
+      <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
         {/* Timestamp card */}
         <div
           className="flex items-center gap-4 px-4 py-3 rounded-2xl"

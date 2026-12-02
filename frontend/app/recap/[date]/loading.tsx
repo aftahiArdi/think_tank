@@ -50,7 +50,7 @@ export default function RecapLoading() {
         </div>
       </header>
 
-      <main className="px-4 pt-2 max-w-lg mx-auto space-y-5">
+      <main className="px-4 pt-2 max-w-lg md:max-w-2xl mx-auto space-y-5">
         <div
           className="rounded-xl p-4"
           style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}

@@ -11,21 +11,7 @@ services:
       - /home/ardi/Projects/think_tank/notes.db:/app/notes.db
       - /home/ardi/Projects/think_tank/uploads:/app/uploads
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OLLAMA_URL=${OLLAMA_URL:-http://ollama:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}
-    restart: always
-
-  ollama:
-    image: ollama/ollama:latest
-    container_name: think_tank_ollama
-    profiles: [ollama]
-    # Not exposed to host — only the flask container talks to it on the internal network.
-    expose:
-      - "11434"
-    volumes:
-      - ollama_data:/root/.ollama
     restart: always
 
   nextjs:
@@ -43,6 +29,3 @@ services:
     depends_on:
       - flask
     restart: always
-
-volumes:
-  ollama_data:

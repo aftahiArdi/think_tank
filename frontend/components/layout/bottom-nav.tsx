@@ -1,16 +1,17 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Lightbulb, Search, Bookmark, Sparkles, Plus, Users } from "lucide-react";
+import { Lightbulb, Search, BarChart3, Clapperboard, Plus, Users } from "lucide-react";
+import { haptics } from "@/lib/haptics";
 
-export type TabName = "ideas" | "search" | "feed" | "starred" | "summaries";
+export type TabName = "ideas" | "search" | "feed" | "stats" | "rewind";
 
 const tabs: { name: TabName; icon: typeof Lightbulb; label: string }[] = [
   { name: "ideas",     icon: Lightbulb, label: "Ideas"   },
   { name: "search",    icon: Search,    label: "Search"  },
   { name: "feed",      icon: Users,     label: "Feed"    },
-  { name: "starred",   icon: Bookmark,  label: "Starred" },
-  { name: "summaries", icon: Sparkles,  label: "Recap"   },
+  { name: "stats",     icon: BarChart3, label: "Stats"   },
+  { name: "rewind",    icon: Clapperboard, label: "Rewind" },
 ];
 
 interface BottomNavProps {
@@ -77,8 +78,14 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
               <button
                 key={tab.name}
                 ref={(el) => { btnRefs.current[i] = el; }}
-                onClick={() => onTabChange(tab.name)}
-                className="relative z-10 flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl"
+                onClick={() => {
+                  haptics.tap();
+                  onTabChange(tab.name);
+                }}
+                aria-label={tab.label}
+                aria-current={isActive ? "page" : undefined}
+                title={`${tab.label} (${i + 1})`}
+                className="relative z-10 flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl active:scale-90"
                 style={{
                   transition: "transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)",
                 }}
@@ -106,7 +113,12 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
 
         {/* Add button */}
         <button
-          onClick={onAdd}
+          onClick={() => {
+            haptics.tap();
+            onAdd();
+          }}
+          aria-label="New idea"
+          title="New idea (N)"
           className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg active:scale-90"
           style={{
             background: "linear-gradient(135deg, var(--foreground), var(--muted-foreground))",

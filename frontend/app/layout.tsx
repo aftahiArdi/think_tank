@@ -52,7 +52,20 @@ export default function RootLayout({
             </BiometricGate>
             <SyncStatus />
           </Providers>
-          <Toaster />
+          <Toaster
+            position="top-center"
+            mobileOffset={{ top: "calc(env(safe-area-inset-top) + 8px)" }}
+            gap={8}
+            toastOptions={{
+              style: {
+                background: "var(--card)",
+                color: "var(--foreground)",
+                border: "1px solid var(--border)",
+                borderRadius: 14,
+                boxShadow: "0 10px 30px -10px rgba(0,0,0,0.45)",
+              },
+            }}
+          />
         </ThemeProvider>
       </body>
     </html>

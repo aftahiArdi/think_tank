@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Sparkles, Type, Image as ImageIcon, PenLine, Video, Mic, CalendarDays, X, Star } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { IdeaCard } from "./idea-card";
 import { Flashback } from "./flashback";
@@ -12,7 +12,7 @@ import type { DateRange } from "@/lib/api";
 import { formatRange } from "@/lib/utils/date-range";
 import { feedViewState } from "@/lib/feed-view-state";
 
-type ViewMode = "today" | "all" | "range";
+type ViewMode = "today" | "all" | "range" | "starred";
 type MediaFilter = "all" | "text" | "image" | "sketch" | "video" | "audio";
 
 interface IdeaFeedProps {
@@ -26,15 +26,22 @@ interface IdeaFeedProps {
   range?: DateRange | null;
   onRangePickerOpen?: () => void;
   onRangeClear?: () => void;
+  /** Starred ideas across all history (own endpoint); falls back to loaded ones. */
+  starredIdeas?: Idea[];
+  /** Star toggles while the Starred filter is on (drops unstarred cards). */
+  onStarredStar?: (id: number, starred: boolean) => void;
+  /** Shown under starred ideas, e.g. posts saved from the shared feed. */
+  starredExtra?: React.ReactNode;
+  onViewModeChange?: (mode: ViewMode) => void;
 }
 
-const MEDIA_FILTERS: { key: MediaFilter; label: string; icon: string }[] = [
-  { key: "all",    label: "All",    icon: "✦" },
-  { key: "text",   label: "Text",   icon: "✏️" },
-  { key: "image",  label: "Photo",  icon: "🖼" },
-  { key: "sketch", label: "Sketch", icon: "✍️" },
-  { key: "video",  label: "Video",  icon: "🎥" },
-  { key: "audio",  label: "Voice",  icon: "🎙️" },
+const MEDIA_FILTERS: { key: MediaFilter; label: string; icon: typeof Sparkles }[] = [
+  { key: "all",    label: "All",    icon: Sparkles },
+  { key: "text",   label: "Text",   icon: Type },
+  { key: "image",  label: "Photo",  icon: ImageIcon },
+  { key: "sketch", label: "Sketch", icon: PenLine },
+  { key: "video",  label: "Video",  icon: Video },
+  { key: "audio",  label: "Voice",  icon: Mic },
 ];
 
 // Threshold lowered from 80 → 55: less wrist travel to trigger a refresh,
@@ -55,6 +62,10 @@ export function IdeaFeed({
   range = null,
   onRangePickerOpen,
   onRangeClear,
+  starredIdeas,
+  onStarredStar,
+  starredExtra,
+  onViewModeChange,
 }: IdeaFeedProps) {
   // Initial values come from feedViewState so returning from an idea's detail
   // page lands on the same view instead of resetting to Today.
@@ -64,6 +75,7 @@ export function IdeaFeed({
     feedViewState.viewMode = viewMode;
     feedViewState.mediaFilter = mediaFilter;
   }, [viewMode, mediaFilter]);
+  useEffect(() => { onViewModeChange?.(viewMode); }, [viewMode, onViewModeChange]);
 
   // The applied range is the source of truth for which segment is lit: applying
   // one switches the feed into range mode, clearing it drops back to Today.
@@ -75,7 +87,8 @@ export function IdeaFeed({
   }, [range]);
 
   // Today / All are mutually exclusive with a range — picking either clears it.
-  const selectMode = (mode: "today" | "all") => {
+  const selectMode = (mode: "today" | "all" | "starred") => {
+    haptics.tap();
     setViewMode(mode);
     if (range) onRangeClear?.();
   };
@@ -214,12 +227,14 @@ export function IdeaFeed({
     // media filter applies on top.
     let base = viewMode === "today"
       ? ideas.filter((i) => i.timestamp.startsWith(todayKey))
-      : ideas;
+      : viewMode === "starred"
+        ? (starredIdeas ?? ideas.filter((i) => i.starred))
+        : ideas;
     if (mediaFilter !== "all") {
       base = base.filter((i) => i.media_type === mediaFilter);
     }
     return base;
-  }, [ideas, viewMode, mediaFilter, todayKey]);
+  }, [ideas, viewMode, mediaFilter, todayKey, starredIdeas]);
 
   // Reset visible window whenever the filter set changes so the user lands at the top
   // with a fresh page — otherwise they'd get a stale count against a different list.
@@ -266,7 +281,7 @@ export function IdeaFeed({
   // short list and paged through the user's entire history in the background.
   const oldestLoaded = ideas[ideas.length - 1];
   const serverCanHelp =
-    !!serverHasMore &&
+    !!serverHasMore && viewMode !== "starred" &&
     (viewMode !== "today" || (!!oldestLoaded && oldestLoaded.timestamp.startsWith(todayKey)));
   const hasMore = hasMoreInMemory || serverCanHelp;
 
@@ -313,7 +328,9 @@ export function IdeaFeed({
 
   const emptyMessage =
     viewMode === "today"
-      ? "No ideas today yet. Tap + to capture one!"
+      ? "Nothing captured today yet. Tap + to add one."
+      : viewMode === "starred"
+        ? "No starred ideas yet. Tap the star on any idea to keep it here."
       : viewMode === "range" && range
         ? `No ideas in ${formatRange(range)}.`
         : "No ideas yet. Tap + to add one!";
@@ -385,6 +402,22 @@ export function IdeaFeed({
         >
           All
         </button>
+        <button
+          onClick={() => selectMode("starred")}
+          aria-label="Starred"
+          aria-pressed={viewMode === "starred"}
+          className="py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap"
+          style={{
+            flex: viewMode === "starred" ? "1 1 0%" : "0 0 auto",
+            backgroundColor: viewMode === "starred" ? "var(--foreground)" : "transparent",
+            color: viewMode === "starred" ? "var(--background)" : "var(--muted-foreground)",
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Star size={13} fill={viewMode === "starred" ? "currentColor" : "none"} />
+            {viewMode === "starred" && "Starred"}
+          </span>
+        </button>
         {/* Range segment — collapses to just the icon when no range is applied so
             Today/All keep their width; expands to show the span once one is. */}
         <button
@@ -400,7 +433,10 @@ export function IdeaFeed({
             color: viewMode === "range" ? "var(--background)" : "var(--muted-foreground)",
           }}
         >
-          {range ? `📅 ${formatRange(range)}` : "📅"}
+          <span className="inline-flex items-center gap-1.5">
+            <CalendarDays size={13} />
+            {range && formatRange(range)}
+          </span>
         </button>
       </div>
 
@@ -409,25 +445,42 @@ export function IdeaFeed({
         className="flex rounded-xl p-0.5 mb-3"
         style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
       >
-        {MEDIA_FILTERS.map((f) => (
+        {MEDIA_FILTERS.map(({ key, label, icon: Icon }) => (
           <button
-            key={f.key}
-            onClick={() => setMediaFilter(f.key)}
-            className="flex-1 flex flex-col items-center gap-0.5 py-2 rounded-lg"
+            key={key}
+            onClick={() => {
+              if (key !== mediaFilter) haptics.tap();
+              setMediaFilter(key);
+            }}
+            aria-pressed={mediaFilter === key}
+            className="flex-1 flex flex-col items-center gap-1 py-2 rounded-lg transition-colors duration-150"
             style={{
-              backgroundColor: mediaFilter === f.key ? "var(--foreground)" : "transparent",
-              color: mediaFilter === f.key ? "var(--background)" : "var(--muted-foreground)",
+              backgroundColor: mediaFilter === key ? "var(--foreground)" : "transparent",
+              color: mediaFilter === key ? "var(--background)" : "var(--muted-foreground)",
             }}
           >
-            <span className="text-sm leading-none">{f.icon}</span>
-            <span className="text-[9px] font-semibold leading-none">{f.label}</span>
+            <Icon size={14} strokeWidth={2} />
+            <span className="text-[9px] font-semibold leading-none">{label}</span>
           </button>
         ))}
       </div>
 
-      {filteredIdeas.length === 0 ? (
-        <div className="text-center py-20" style={{ color: "var(--muted-foreground)" }}>
-          {emptyMessage}
+      {filteredIdeas.length === 0 && !(viewMode === "starred" && starredExtra) ? (
+        <div className="flex flex-col items-center text-center py-16 gap-3" style={{ color: "var(--muted-foreground)" }}>
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
+            style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}>
+            <Sparkles size={20} />
+          </div>
+          <p className="text-sm">{emptyMessage}</p>
+          {mediaFilter !== "all" && (
+            <button
+              onClick={() => setMediaFilter("all")}
+              className="inline-flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-full"
+              style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }}
+            >
+              <X size={12} /> Clear filter
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-1">
@@ -457,7 +510,7 @@ export function IdeaFeed({
                   <IdeaCard
                     key={idea.id}
                     idea={idea}
-                    onStar={onStar}
+                    onStar={viewMode === "starred" ? (onStarredStar ?? onStar) : onStar}
                   />
                 ))}
               </div>
@@ -472,6 +525,7 @@ export function IdeaFeed({
               Loading more…
             </div>
           )}
+          {viewMode === "starred" && !hasMore && starredExtra}
         </div>
       )}
 

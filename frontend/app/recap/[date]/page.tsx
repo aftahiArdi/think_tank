@@ -1,26 +1,15 @@
 "use client";
 
-import { use, useSyncExternalStore } from "react";
+import { use } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import {
-  acquireSummaryLock,
-  isSummaryInflight,
-  releaseSummaryLock,
-  subscribeSummaryLock,
-} from "@/lib/summary-lock";
-import { ArrowLeft, Sparkles, RefreshCw } from "lucide-react";
-import {
-  fetchDailySummary,
-  fetchIdeasByDate,
-  generateDailySummary,
-} from "@/lib/api";
+import { ArrowLeft } from "lucide-react";
+import { fetchIdeasByDate } from "@/lib/api";
+import { IdeaCard } from "@/components/ideas/idea-card";
 import type { Idea, IdeaMedia } from "@/lib/types";
 import { formatDate } from "@/lib/utils/dates";
 import { Skeleton } from "@/components/ui/skeleton";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
-import { haptics } from "@/lib/haptics";
-import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
 
 interface DayStats {
@@ -130,21 +119,11 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
   const { date } = use(params);
   const router = useRouter();
 
-  const {
-    data: summaryData,
-    isLoading: summaryLoading,
-    mutate: mutateSummary,
-  } = useSWR(["daily-summary", date], () => fetchDailySummary(date));
   const { data: ideasData, isLoading: ideasLoading } = useSWR(
     ["ideas-by-date", date],
     () => fetchIdeasByDate(date),
   );
 
-  const regenerating = useSyncExternalStore(
-    subscribeSummaryLock,
-    () => isSummaryInflight(date),
-    () => false,
-  );
   const ideas = ideasData?.ideas ?? [];
   const stats = computeDayStats(ideas);
 
@@ -153,19 +132,6 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
   const sketches = allMedia.filter((m) => m.media_type === "sketch");
   const videos = allMedia.filter((m) => m.media_type === "video");
   const audios = allMedia.filter((m) => m.media_type === "audio");
-
-  const regenerate = async () => {
-    if (!acquireSummaryLock(date)) return;
-    haptics.tap();
-    try {
-      const result = await generateDailySummary(true, date);
-      await mutateSummary(result, { revalidate: false });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Summary failed");
-    } finally {
-      releaseSummaryLock(date);
-    }
-  };
 
   return (
     <div
@@ -194,61 +160,10 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
         <h1 className="text-sm font-semibold" style={{ color: "var(--foreground)" }}>
           {formatDate(`${date} 00:00:00`)}
         </h1>
-        <button
-          onClick={regenerate}
-          disabled={regenerating || summaryLoading}
-          aria-label="Regenerate summary"
-          className="w-8 h-8 rounded-lg flex items-center justify-center"
-          style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
-        >
-          <RefreshCw
-            size={14}
-            style={{
-              color: "var(--muted-foreground)",
-              animation: regenerating ? "spin 0.8s linear infinite" : "none",
-            }}
-          />
-        </button>
+        <div className="w-8 h-8" />
       </header>
 
-      <main className="px-4 pt-2 max-w-lg mx-auto space-y-5">
-        <div
-          className="rounded-xl p-4"
-          style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
-        >
-          <div
-            className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest mb-2"
-            style={{ color: "var(--muted-foreground)" }}
-          >
-            <Sparkles size={11} />
-            Summary
-          </div>
-          {summaryLoading || regenerating ? (
-            <Skeleton className="h-20 w-full rounded-lg" />
-          ) : summaryData?.summary ? (
-            <p
-              className="text-sm leading-relaxed whitespace-pre-wrap"
-              style={{ color: "var(--foreground)" }}
-            >
-              {summaryData.summary}
-            </p>
-          ) : (
-            <button
-              onClick={regenerate}
-              disabled={regenerating || ideas.length === 0}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-lg text-xs font-semibold"
-              style={{
-                backgroundColor: "var(--foreground)",
-                color: "var(--background)",
-                opacity: ideas.length === 0 ? 0.4 : 1,
-              }}
-            >
-              <Sparkles size={13} />
-              {ideas.length === 0 ? "No ideas to summarize" : "Generate recap"}
-            </button>
-          )}
-        </div>
-
+      <main className="px-4 pt-2 max-w-lg md:max-w-2xl mx-auto space-y-5">
         <div>
           <SectionHeading>Stats</SectionHeading>
           <div className="grid grid-cols-4 gap-2">
@@ -296,10 +211,13 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
           </div>
         )}
 
-        {!ideasLoading && allMedia.length === 0 && (
-          <p className="text-xs text-center py-4" style={{ color: "var(--muted-foreground)" }}>
-            No media captured this day
-          </p>
+        {ideas.length > 0 && (
+          <div>
+            <SectionHeading>Notes · {ideas.length}</SectionHeading>
+            <div className="space-y-2">
+              {ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} />)}
+            </div>
+          </div>
         )}
       </main>
     </div>

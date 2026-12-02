@@ -48,8 +48,10 @@ export async function createIdea(
   categoryId?: number,
   location?: { latitude: number; longitude: number } | null,
   tagIds?: number[],
+  prompt?: string,
 ) {
   const body: Record<string, unknown> = { content, category_id: categoryId };
+  if (prompt) body.prompt = prompt;
   if (location) {
     body.latitude = location.latitude;
     body.longitude = location.longitude;
@@ -124,20 +126,6 @@ export async function searchIdeasText(query: string, limit = 50, tagId?: number 
   return handleResponse<{ ideas: import("./types").Idea[]; total: number }>(res);
 }
 
-export async function searchIdeas(
-  query: string,
-  excludeIds: number[] = [],
-  limit = 10,
-  tagId?: number | null,
-) {
-  const res = await fetch(`${API_BASE}/search`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, exclude_ids: excludeIds, limit, tag_id: tagId ?? null }),
-  });
-  return handleResponse<{ results: import("./types").SearchResult[] }>(res);
-}
-
 export async function uploadFile(ideaId: number, file: File) {
   const formData = new FormData();
   formData.append("idea_id", ideaId.toString());
@@ -190,78 +178,9 @@ export function uploadFileWithProgress(
   });
 }
 
-export interface DailySummary {
-  date: string;
-  summary: string | null;
-  idea_count?: number;
-  created_at?: string;
-  cached?: boolean;
-  pending?: boolean;
-  error?: string;
-}
-
-export async function fetchDailySummary(date?: string) {
-  const params = new URLSearchParams();
-  if (date) params.set("date", date);
-  const res = await fetch(`${API_BASE}/summary/daily${params.toString() ? `?${params}` : ""}`);
-  return handleResponse<DailySummary>(res);
-}
-
-export interface DailySummaryEntry {
-  date: string;
-  summary: string;
-  idea_count: number;
-  created_at: string;
-}
-
 export async function fetchIdeasByDate(date: string) {
   const res = await fetch(`${API_BASE}/ideas/by-date?date=${encodeURIComponent(date)}`);
   return handleResponse<{ ideas: import("./types").Idea[] }>(res);
-}
-
-export async function fetchAllDailySummaries() {
-  const res = await fetch(`${API_BASE}/summary/daily/all`);
-  return handleResponse<{ summaries: DailySummaryEntry[] }>(res);
-}
-
-export async function generateDailySummary(force = false, date?: string) {
-  const res = await fetch(`${API_BASE}/summary/daily`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ force, date }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
-  }
-  const initial = (await res.json()) as DailySummary;
-  if (initial.summary) return initial;
-
-  // Backend returned 202 pending — poll GET /summary/daily until the row
-  // lands or an error is reported. Ollama on CPU can take 1-2 min.
-  const pollDate = initial.date || date;
-  const deadline = Date.now() + 10 * 60 * 1000; // 10 min ceiling
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 4000));
-    const current = await fetchDailySummary(pollDate);
-    if (current.error) throw new Error(current.error);
-    // A stored summary is not proof the job finished: during a regenerate the
-    // previous one is still there. Only the server's job state says "done".
-    if (current.pending) continue;
-    if (current.summary) return current;
-    // Not pending, no error, nothing stored: the job was lost (API restarted).
-    throw new Error("Summary generation was interrupted — try again.");
-  }
-  throw new Error("Summary is still generating — check back shortly.");
-}
-
-export async function transcribeAudio(ideaId: number) {
-  const res = await fetch(`${API_BASE}/transcribe`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idea_id: ideaId }),
-  });
-  return handleResponse<{ id: number; content: string; transcription: string }>(res);
 }
 
 export async function fetchCategories() {
@@ -402,4 +321,163 @@ export async function setIdeaTags(ideaId: number, tagIds: number[]) {
     body: JSON.stringify({ tag_ids: tagIds }),
   });
   return handleResponse<{ tags: import("./types").Tag[] }>(res);
+}
+
+// --- Reflection: Rewind feed, reply threads, stats, monthly wrapped ---
+
+export interface RewindItem {
+  idea: import("./types").Idea;
+  /** e.g. "3 months ago today"; empty for a random pick. */
+  reason: string;
+  reply_count: number;
+  /** Set when this note is a time capsule that just opened (mark it seen). */
+  capsule_id?: number;
+}
+
+export async function fetchRewind(opts: { first?: boolean; exclude?: number[]; limit?: number } = {}) {
+  const params = new URLSearchParams();
+  if (opts.first) params.set("first", "1");
+  if (opts.limit) params.set("limit", String(opts.limit));
+  if (opts.exclude?.length) params.set("exclude", opts.exclude.slice(-400).join(","));
+  const res = await fetch(`${API_BASE}/ideas/rewind?${params.toString()}`);
+  return handleResponse<{ items: RewindItem[]; exhausted: boolean }>(res);
+}
+
+export async function fetchThread(id: number) {
+  const res = await fetch(`${API_BASE}/ideas/${id}/thread`);
+  return handleResponse<{ parent: import("./types").Idea | null; replies: import("./types").Idea[] }>(res);
+}
+
+export interface StatsOverview {
+  empty: boolean;
+  today: string;
+  total: number;
+  total_words: number;
+  since: string;
+  active_days: number;
+  avg_per_day: number;
+  streak: number;
+  longest_streak: number;
+  weekly: {
+    goal: number;
+    streak: number;
+    longest: number;
+    this_week_days: string[];
+    week_start: string;
+    good_weeks: number;
+    total_weeks: number;
+  };
+  this_week: number;
+  last_week: number;
+  /** date → [ideas, words], active days only */
+  days: Record<string, [number, number]>;
+  /** Monday = 0 */
+  dow: number[];
+  hours: number[];
+  /** [weekday Monday=0][hour] */
+  day_hour: number[][];
+  types: Record<string, number>;
+  best_month: { month: string; count: number };
+  bursts: { count: number; max: number; avg: number };
+  replies: number;
+  prompts_answered: number;
+}
+
+export async function fetchStatsOverview() {
+  const res = await fetch(`${API_BASE}/stats/overview`);
+  return handleResponse<StatsOverview>(res);
+}
+
+export interface WrappedNote {
+  id: number;
+  timestamp: string;
+  snippet: string;
+  words: number;
+}
+
+export interface Wrapped {
+  month: string;
+  available: string[];
+  is_current: boolean;
+  previous: { ideas: number; words: number };
+  empty: boolean;
+  ideas?: number;
+  words?: number;
+  active_days?: number;
+  days_in_month?: number;
+  longest_run?: number;
+  per_day?: Record<string, [number, number]>;
+  busiest_day?: { date: string; ideas: number; words: number };
+  top_weekday?: number;
+  time_of_day?: "morning" | "afternoon" | "evening" | "night";
+  mood?: { count: number; average: number; average_label: string; top_label: string | null } | null;
+  top_tags?: { name: string; color: string; count: number }[];
+  starred?: number;
+  replies?: number;
+  prompts_answered?: number;
+  longest_note?: WrappedNote | null;
+  first_note?: WrappedNote | null;
+  last_note?: WrappedNote | null;
+}
+
+export async function fetchWrapped(month?: string) {
+  const res = await fetch(`${API_BASE}/stats/wrapped${month ? `?month=${month}` : ""}`);
+  return handleResponse<Wrapped>(res);
+}
+
+// --- Time capsules ---
+
+export interface CapsuleList {
+  /** Still sealed: dates only, the text never leaves the server. */
+  sealed: { id: number; created_at: string; unlock_on: string }[];
+  /** Opened and not read yet. */
+  opened: { id: number; idea_id: number; created_at: string; unlock_on: string }[];
+}
+
+export async function createCapsule(content: string, unlockOn: string, prompt?: string) {
+  const res = await fetch(`${API_BASE}/capsules`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, unlock_on: unlockOn, prompt }),
+  });
+  return handleResponse<{ id: number; unlock_on: string }>(res);
+}
+
+export async function fetchCapsules() {
+  const res = await fetch(`${API_BASE}/capsules`);
+  return handleResponse<CapsuleList>(res);
+}
+
+export async function markCapsuleSeen(id: number) {
+  const res = await fetch(`${API_BASE}/capsules/${id}/seen`, { method: "POST" });
+  return handleResponse<{ ok: boolean }>(res);
+}
+
+// --- Notifications (ntfy) ---
+
+export interface NotifySettings {
+  server: string;
+  topic: string | null;
+  remind: boolean;
+  /** Vancouver hour (0-23) for the daily nudge; null = the hour you usually write. */
+  remind_hour: number | null;
+}
+
+export async function fetchNotifySettings() {
+  const res = await fetch(`${API_BASE}/notify/settings`);
+  return handleResponse<NotifySettings>(res);
+}
+
+export async function saveNotifySettings(body: { generate?: boolean; topic?: string | null; remind?: boolean; remind_hour?: number | null }) {
+  const res = await fetch(`${API_BASE}/notify/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return handleResponse<NotifySettings>(res);
+}
+
+export async function testNotify() {
+  const res = await fetch(`${API_BASE}/notify/test`, { method: "POST" });
+  return handleResponse<{ ok: boolean }>(res);
 }

@@ -17,9 +17,11 @@ export function Header({
 }) {
   return (
     <header
-      className="flex items-center justify-between px-4 sticky top-0 z-40"
+      className="flex items-center justify-between px-4 md:px-6 sticky top-0 z-40"
       style={{
-        backgroundColor: "var(--background)",
+        backgroundColor: "color-mix(in oklab, var(--background) 82%, transparent)",
+        backdropFilter: "saturate(1.4) blur(16px)",
+        WebkitBackdropFilter: "saturate(1.4) blur(16px)",
         paddingTop: "calc(env(safe-area-inset-top) + 12px)",
         paddingBottom: 12,
       }}

@@ -3,7 +3,7 @@
 import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { mutate as globalMutate } from "swr";
-import { Star, Play } from "lucide-react";
+import { Star, Play, Mic } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { GlowCard } from "@/components/ui/glow-card";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
@@ -155,6 +155,11 @@ export const IdeaCard = memo(function IdeaCard({
         </button>
       )}
 
+      {(idea.prompt || idea.parent_id) && (
+        <p className="text-[11.5px] italic mb-1 line-clamp-1" style={{ color: "var(--muted-foreground)", paddingRight: onStar ? "1.5rem" : 0 }}>
+          {idea.prompt ? idea.prompt : "↩ reply to past you"}
+        </p>
+      )}
       {idea.content && (
         <p
           className="text-sm leading-relaxed mb-2"
@@ -185,7 +190,7 @@ export const IdeaCard = memo(function IdeaCard({
                     className="h-10 px-3 rounded-lg flex-shrink-0 flex items-center gap-2"
                     style={{ backgroundColor: "var(--muted)" }}
                   >
-                    <span className="text-base">🎙️</span>
+                    <Mic size={14} style={{ color: "var(--muted-foreground)" }} />
                     <span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Voice memo</span>
                   </div>
                 ) : (
