@@ -8,7 +8,8 @@ if [ ! -f .env ]; then
   cp .env.example .env
   SECRET=$(openssl rand -hex 32)
   sed -i "s/^COOKIE_SECRET=$/COOKIE_SECRET=$SECRET/" .env
-  echo "✓ Created .env (COOKIE_SECRET generated — add your other keys if needed)"
+  sed -i "s/^INTERNAL_API_KEY=$/INTERNAL_API_KEY=$(openssl rand -hex 32)/" .env
+  echo "✓ Created .env (secrets generated; add mail settings if needed)"
 else
   echo "  .env already exists, skipping"
 fi
@@ -18,7 +19,7 @@ touch notes.db
 mkdir -p uploads
 echo "✓ notes.db and uploads/ ready"
 
-# Build + start (no Ollama by default)
+# Build + start
 echo "Building and starting containers..."
 docker compose up -d --build
 echo "✓ Containers running"
@@ -32,7 +33,3 @@ echo ""
 echo "=== Done ==="
 echo "App:  http://localhost:3004"
 echo "API:  http://localhost:6000"
-echo ""
-echo "To enable AI daily recaps (Ollama), run:"
-echo "  docker compose --profile ollama up -d"
-echo "  docker exec -it think_tank_ollama ollama pull llama3.2:3b"

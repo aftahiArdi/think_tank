@@ -16,7 +16,7 @@ Both services run as Docker containers via Docker Compose.
 
 ## Stack
 
-**Frontend:** Next.js 16 App Router · React 19 · TypeScript · Tailwind · shadcn/ui · SWR · Fuse.js · Vaul · Sonner
+**Frontend:** Next.js 16 App Router · React 19 · TypeScript · Tailwind · shadcn/ui · SWR · Framer Motion · Vaul · Sonner
 
 **Backend:** Flask · Gunicorn (1 worker, 8 threads) · SQLite WAL · Vancouver timezone throughout
 
@@ -24,15 +24,28 @@ Both services run as Docker containers via Docker Compose.
 
 ### Capture
 - Text, image, video, voice memo, and freehand sketch
-- Bottom sheet with zero friction — no categories at capture time
+- Bottom sheet with zero friction: nothing has to be categorised at capture time (tags are optional)
+- Offline outbox: text captures are written to the device first and sent when the network allows, without duplicates
 - Optimistic updates: text ideas appear instantly, media uploads in background
-- Mic stream kept alive within a session — no repeated permission prompts
+- Drag and drop images or video onto the page; HEIC photos are converted to JPEG on the server
+- Mic stream kept alive within a session, so no repeated permission prompts
+- `?capture=text|sketch|voice` opens straight into capture (for iOS Shortcuts); add `&prompt=today` to start from a reflection prompt
 
 ### Ideas feed
 - Chronological, grouped by day
 - Filter by media type: All · Images · Video · Voice · Sketches
-- Pull-to-refresh, starred ideas tab, "Flashback" (on this day in past years)
-- Full-text fuzzy search (Fuse.js) + semantic search (OpenAI embeddings)
+- Pull-to-refresh, starred filter, "Flashback" (on this day in past years)
+- Full-text search (SQLite FTS5), filterable by tag
+
+### Reflection
+- **Rewind:** full-screen swipe feed of old notes, with "reply to past you" threads
+- **Reflection prompts:** a bundled list shown above the capture box; each appears once before any repeats
+- **Monthly Wrapped:** story slides summarising the previous month
+- **Time capsules:** sealed notes that stay unreadable until their unlock date
+
+### Notifications
+- Push through [ntfy](https://ntfy.sh): a ping when a capsule opens, plus a daily nudge if nothing has been written
+- Enabled per user in Settings, with an optional nudge hour; messages never include note text
 
 ### Link previews
 - YouTube URLs → rich preview card via YouTube oEmbed (thumbnail, title, channel)
@@ -46,14 +59,14 @@ Both services run as Docker containers via Docker Compose.
 - Unshare your own posts
 
 ### Multi-user
-- Username + password login, HMAC-signed cookie (30-day TTL)
+- Username + password login, HMAC-signed cookie (1-year sliding TTL), failed logins rate-limited
 - WebAuthn Face ID lock (sessionStorage, no server round trip)
 - Per-user upload directories (`uploads/<username>/`)
 - Avatar upload in settings
 
 ### Mood tracking
 - Daily check-in button in the header — fluid pointer-driven slider with interpolated color and haptic ticks
-- Mood graph in Stats: 30-day history with per-entry color coding and a rolling average line
+- Mood trend chart in Stats, from one week to all time
 - Each check-in optionally has a label, cause, and linked idea
 - Stored server-side per-user via `/moods` CRUD endpoints
 
@@ -63,9 +76,9 @@ Both services run as Docker containers via Docker Compose.
 - Location pill on feed cards and a full location card on the idea detail page; tap opens Apple Maps
 
 ### Stats
-- Idea count breakdown by type (text, image, video, voice, sketch, mixed)
-- Mood graph + 30-day rolling average
-- Animated count-up on load
+- Weekly writing streak (Monday to Sunday weeks with 3+ writing days) and book-length milestones
+- Writing bars (week to year), month calendar, mood trend, time-of-day and weekday charts
+- Aggregated on the server (`/stats/overview`) so note text isn't shipped to the phone
 
 ### Themes
 8 built-in themes: Minimal Dark · Soft Neutral · Glass Modern · Midnight · Moonlight · Warm Charcoal · Nord · Forest
@@ -77,39 +90,30 @@ Both services run as Docker containers via Docker Compose.
 
 ## Auth flow
 
-1. **Cookie auth** — middleware checks `think_tank_auth` HMAC cookie. Unauthenticated → `/login`.
-2. **Face ID lock** — `BiometricGate` wraps all pages, uses WebAuthn. Unlocked state lives in `sessionStorage` only — clears when PWA is closed.
+1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
+2. **Device token:** a second signed token kept in app storage, exchanged for fresh cookies if iOS drops them.
+3. **Internal API key:** Flask trusts the user named by the proxy only when the request also carries `INTERNAL_API_KEY`. The capture and todo endpoints used by Shortcuts (`POST /ideas`, `/upload`, `/add_note`, `/add_todo`, `/complete_todo`, `/delete_todo`, `GET /list_todos`) work without it, so keep port 6000 off the public internet.
+4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
 
 ## Prerequisites
 
 **For Docker deployment (recommended):**
 - Docker Engine 24+ and Docker Compose v2
-- An OpenAI API key (only if you want Whisper voice transcription)
-- (Optional) ~2 GB extra disk for Ollama model weights — only needed for daily AI recaps
 
 **For direct install (no Docker):**
 - Python 3.13+
 - Node.js 20+ and npm
-- (Optional) Ollama running locally for daily AI recaps
-- (Optional) OpenAI API key for voice transcription
 
 ## Environment
 
-Create a `.env` file in the project root manually (no example file is committed — secrets stay out of git):
+`./setup.sh` creates `.env` from `.env.example` and generates both secrets. To do it by hand:
 
 ```
-# Required — Next.js cookie signing
+# Required
 COOKIE_SECRET=<random string>          # generate with: openssl rand -hex 32
-THINK_TANK_PASSWORD=<strong password>  # legacy single-user password fallback
+INTERNAL_API_KEY=<random string>       # generate with: openssl rand -hex 32
 
-# Optional — OpenAI Whisper voice transcription
-OPENAI_API_KEY=sk-...
-
-# Optional — Ollama for daily AI recaps
-OLLAMA_URL=http://ollama:11434         # http://localhost:11434 when running direct
-OLLAMA_MODEL=llama3.2:3b
-
-# Optional — daily email digest + healthcheck alerts (send_daily_email.py, healthcheck.py)
+# Optional: daily email digest + healthcheck alerts (send_daily_email.py, healthcheck.py)
 MAIL_SERVER=smtp.gmail.com
 MAIL_PORT=587
 MAIL_USE_TLS=True
@@ -118,7 +122,11 @@ MAIL_PASSWORD=<gmail app password>
 MAIL_DEFAULT_SENDER=you@example.com
 ```
 
+Notifications use `NTFY_URL` (default `https://ntfy.sh`) and `APP_URL` (the address a notification opens). To change them, add them under the `flask` service's `environment` in `docker-compose.yml`.
+
 ## Deploy with Docker (recommended)
+
+The volume paths in `docker-compose.yml` (and the `cd` in `deploy.sh`) are absolute; change them to match where you cloned the repo.
 
 ```bash
 git clone <repo-url> think_tank
@@ -126,19 +134,12 @@ cd think_tank
 ./setup.sh
 ```
 
-`setup.sh` does everything: generates a `COOKIE_SECRET`, creates `.env`, initialises `notes.db` and `uploads/`, builds and starts the containers, then walks you through creating your first user. That's it.
-
-**Want AI daily recaps?** After setup, opt in to Ollama:
-
-```bash
-docker compose --profile ollama up -d
-docker exec -it think_tank_ollama ollama pull llama3.2:3b
-```
+`setup.sh` creates `.env` with generated secrets, initialises `notes.db` and `uploads/`, builds and starts the containers, then walks you through creating your first user.
 
 **Rebuilding after code changes:**
 
 ```bash
-./deploy.sh   # rebuilds both images and force-recreates (includes Ollama on this server)
+./deploy.sh   # rebuilds both images and force-recreates
 ```
 
 Services:
@@ -178,7 +179,8 @@ pip install -r requirements.txt
 touch notes.db
 mkdir -p uploads
 
-# Start the API
+# Start the API (use the same INTERNAL_API_KEY for the frontend)
+export INTERNAL_API_KEY=<same as .env>
 gunicorn -b 0.0.0.0:6000 -w 1 --threads 4 --preload app:app
 # or for hot reload during dev:
 # FLASK_APP=app.py flask run --port 6000
@@ -193,6 +195,7 @@ npm install
 # Point the frontend at your local Flask
 export API_URL=http://localhost:6000
 export COOKIE_SECRET=<same as .env>
+export INTERNAL_API_KEY=<same as .env>
 export PORT=3004
 
 npm run dev        # dev mode with hot reload
@@ -215,6 +218,14 @@ python3 create_users.py
 ```
 
 Each new user gets the default 7 categories seeded automatically.
+
+## Notifications and time capsules (cron)
+
+`notify.py` opens due capsules and sends the ntfy pushes. It runs inside the API container from a host cron entry:
+
+```bash
+*/10 * * * * docker exec think_tank_api python notify.py >> /path/to/think_tank/notify.log 2>&1
+```
 
 ## Daily email digest (cron)
 
@@ -282,15 +293,6 @@ tailscale serve status           # serve = tailnet-only; funnel = public
 - Funnel must be enabled in the admin console under **Access Controls → Funnel** before the CLI will work.
 - The Next.js cookie-auth middleware still runs, so the public URL is gated by the login page — don't disable it.
 
-## Optional — Ollama for daily recaps
-
-```bash
-# Install from https://ollama.com
-ollama pull llama3.2:3b
-ollama serve    # listens on http://localhost:11434
-# Then set OLLAMA_URL=http://localhost:11434 in .env
-```
-
 ## Database schema
 
 SQLite at `notes.db` (bind-mounted, never commit). WAL mode enabled.
@@ -298,13 +300,18 @@ SQLite at `notes.db` (bind-mounted, never commit). WAL mode enabled.
 | Table | Purpose |
 |-------|---------|
 | `users` | username, hashed password, avatar_filename |
-| `ideas` | content, timestamp, media_type, owner_username, embedding |
+| `ideas` | content, timestamp, media type, owner, location, `parent_id` (replies), `prompt`, `client_id` (offline retries) |
 | `idea_media` | filename, media_type, file_size, linked to idea |
 | `categories` | user-defined categories with color + sort order |
 | `idea_categories` | many-to-many ideas ↔ categories |
 | `shared_feed` | idea_id, shared_by, shared_at (UNIQUE on idea_id) |
 | `feed_stars` | user_id, idea_id (UNIQUE per pair) |
 | `moods` | mood_value (1–10), timestamp, user_id, label, cause, idea_id (optional link) |
+| `tags`, `idea_tags` | user-defined tags and their links to ideas |
+| `ideas_fts` | FTS5 search index |
+| `capsules` | sealed time capsules and unlock dates |
+| `notify_settings` | per-user ntfy topic and nudge preferences |
+| `todo`, `completed_todo` | legacy todo list used by Shortcuts |
 
 ## API conventions
 
@@ -316,34 +323,48 @@ All browser→Flask calls go through the Next.js proxy at `/api/flask/*`. Never 
 app.py                              Flask API (all endpoints)
 Dockerfile.api                      Flask Docker image
 docker-compose.yml                  Service definitions
+notify.py                           Capsule opening + ntfy pushes (cron)
 send_daily_email.py                 8am daily email digest (cron)
 healthcheck.py                      Service health checker
 
 frontend/
   app/
     layout.tsx                      Root layout — BiometricGate, SWR config, service worker
-    page.tsx                        Main app shell (tabs: Ideas, Search, Feed, Starred, Stats)
+    page.tsx                        Main app shell (tabs: Ideas, Search, Feed, Stats, Rewind)
     login/page.tsx                  Login page
     ideas/[id]/page.tsx             Idea detail / edit / share
     feed/[ideaId]/page.tsx          Feed post detail
     api/auth/route.ts               Password login, sets cookie
+    api/auth/device, restore        Device token issue and session restore
     api/flask/[...path]/route.ts    Proxy to Flask :6000
     api/yt-preview/route.ts         YouTube oEmbed proxy (cached 1h)
   components/
     auth/                           BiometricGate, PasswordGate, BiometricToggle
     ideas/                          IdeaCard, IdeaFeed, CaptureSheet, Flashback
     feed/                           FeedView, FeedPostCard, AvatarCircle, ShareConfirmSheet
-    mood/                           MoodSlider, MoodSheet, MoodGraph, MoodAverage, MoodButton
+    mood/                           MoodSlider, MoodSheet, MoodButton
     location/                       LocationPill, LocationToggle
-    stats/                          StatsView
+    stats/                          StatsView, charts
+    reflect/                        Rewind, Wrapped, Thread
+    tags/                           TagChips, TagManager
     ui/                             GlowCard, VoiceMemoPlayer, YouTubePreview, LinkPreview
   lib/
     api.ts                          All fetch calls to /api/flask/*
     hooks/use-ideas.ts              SWR hook — ideas with optimistic mutations
     hooks/use-feed.ts               SWR hook — feed + starred posts
+    outbox-store.ts                 Offline capture queue
+    machines/                       Pure recorder + outbox state machines
+    reflection-prompts.json         Bundled reflection prompts
     biometric.ts                    WebAuthn helpers
   proxy.ts                          Next.js middleware — cookie auth check
   public/sw.js                      Service worker — cache-first for static assets
+```
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest        # API tests (pip install pytest)
+cd frontend && npm run verify     # exhaustive model check of the recorder and outbox state machines
 ```
 
 ## Data persistence
