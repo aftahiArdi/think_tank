@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useMemo, useState, useRef, useEffect, useLayoutEffect, startTransition } from "react";
 import { RefreshCw, Sparkles, Type, Image as ImageIcon, PenLine, Video, Mic, CalendarDays, X, Star } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { IdeaCard } from "./idea-card";
@@ -50,7 +50,7 @@ const PULL_THRESHOLD = 55;
 // Release easing — slight overshoot bounce when the indicator snaps back home.
 const RELEASE_EASE = "cubic-bezier(0.34, 1.56, 0.64, 1)";
 const INITIAL_VISIBLE = 30;
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 15;
 
 export function IdeaFeed({
   ideas,
@@ -296,12 +296,14 @@ export function IdeaFeed({
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
         if (hasMoreInMemory) {
-          setVisibleCount((c) => c + PAGE_SIZE);
+          // A transition lets React build the new cards in small slices between
+          // frames instead of freezing the scroll while it makes them all.
+          startTransition(() => setVisibleCount((c) => c + PAGE_SIZE));
         } else if (onLoadMore) {
           void onLoadMore();
         }
       },
-      { rootMargin: "600px 0px" }
+      { rootMargin: "900px 0px" }
     );
     io.observe(el);
     return () => io.disconnect();

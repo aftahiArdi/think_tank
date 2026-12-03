@@ -8,10 +8,13 @@
 // Loaded only when opened (dynamic import), fetched 8 notes at a time, next
 // batch requested when you're 3 from the end. Images use the 1080px thumbnails.
 
+import { IconBadge } from "@/components/ui/icon-badge";
+import { PromptLine } from "@/components/ideas/prompt-line";
+import { feedViewState } from "@/lib/feed-view-state";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { X, CornerDownRight, ArrowUpRight, Loader2, MapPin, MessageCircle, ChevronUp, ChevronDown } from "lucide-react";
+import { X, CornerDownRight, ArrowUpRight, Loader2, MapPin, MessageCircle, ChevronUp, ChevronDown, Mic, Video } from "lucide-react";
 import { toast } from "sonner";
 import { fetchIdea, fetchRewind, fetchThread, markCapsuleSeen, type RewindItem } from "@/lib/api";
 import { mutate as globalMutate } from "swr";
@@ -155,9 +158,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
           {/* my-auto: short notes sit in the middle, long ones scroll from the top */}
           <div className="my-auto py-2">
           {idea.prompt && (
-            <p className="text-[13px] italic mb-3" style={{ color: "rgba(255,255,255,0.55)" }}>
-              {idea.prompt}
-            </p>
+            <PromptLine prompt={idea.prompt} className="text-[13px] italic mb-3" style={{ color: "rgba(255,255,255,0.55)" }} />
           )}
           {text && (
             <p className={`${size} whitespace-pre-wrap break-words`} style={{ color: "#fff" }}>{text}</p>
@@ -167,9 +168,11 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
               className="mt-5 w-full max-h-[48vh] object-cover rounded-2xl" />
           )}
           {!text && !image && (
-            <p className="text-lg" style={{ color: "rgba(255,255,255,0.6)" }}>
-              {idea.media_type === "audio" ? "🎙 A voice memo" : idea.media_type === "video" ? "🎬 A video" : "Media note"}
-            </p>
+            <div className="flex items-center gap-3 text-lg" style={{ color: "rgba(255,255,255,0.7)" }}>
+              {idea.media_type === "audio" ? <><IconBadge icon={Mic} tone="rose" size={40} /> A voice memo</>
+                : idea.media_type === "video" ? <><IconBadge icon={Video} tone="sky" size={40} /> A video</>
+                : "Media note"}
+            </div>
           )}
           {(idea.tags.length > 0 || idea.location_name) && (
             <div className="flex flex-wrap items-center gap-1.5 mt-4">
@@ -192,7 +195,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
         <div className="pt-4 space-y-2">
           <ReplyBox ideaId={idea.id} onSend={(t) => { onReply(t); setReplies((n) => n + 1); }} />
           <Link href={`/ideas/${idea.id}`}
-            className="flex items-center justify-center gap-1 text-[11px] py-1"
+            className="flex items-center justify-center gap-1 text-[11px] min-h-11"
             style={{ color: "rgba(255,255,255,0.45)" }}>
             Open note <ArrowUpRight size={11} />
           </Link>
@@ -244,10 +247,11 @@ export function Rewind({
   /** Open on this note first (an unfinished reply being restored). */
   startId?: number | null;
 }) {
-  const [items, setItems] = useState<RewindItem[]>([]);
+  // The deck outlives this component, so Back from a note returns to the same card.
+  const [items, setItems] = useState<RewindItem[]>(() => feedViewState.rewind.deck?.items ?? []);
   const [loading, setLoading] = useState(false);
-  const [exhausted, setExhausted] = useState(false);
-  const [index, setIndex] = useState(0);
+  const [exhausted, setExhausted] = useState(() => feedViewState.rewind.deck?.exhausted ?? false);
+  const [index, setIndex] = useState(() => feedViewState.rewind.deck?.index ?? 0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadingRef = useRef(false);
 
@@ -283,16 +287,31 @@ export function Rewind({
     }
   }, [startId]);
 
-  // Fresh shuffle every time it opens.
+  // Fresh shuffle every time it opens, unless you're coming back to it.
   useEffect(() => {
-    if (!open) return;
-    setItems([]);
-    setIndex(0);
-    setExhausted(false);
-    void load(true, []);
+    if (!open) {
+      feedViewState.rewind.deck = null;
+      return;
+    }
+    const deck = feedViewState.rewind.deck;
+    if (deck && deck.items.length > 0) {
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el) el.scrollTop = deck.index * el.clientHeight;
+      });
+    } else {
+      setItems([]);
+      setIndex(0);
+      setExhausted(false);
+      void load(true, []);
+    }
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = ""; };
   }, [open, load]);
+
+  useEffect(() => {
+    if (open && items.length > 0) feedViewState.rewind.deck = { items, index, exhausted };
+  }, [open, items, index, exhausted]);
 
   // Remember what's been on screen so the next session shows other notes.
   useEffect(() => {

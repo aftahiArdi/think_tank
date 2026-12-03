@@ -13,7 +13,15 @@ import {
 } from "@/lib/biometric";
 import { restoreSession, saveDeviceToken } from "@/lib/device-token";
 
-export function PasswordGate() {
+const GOOGLE_ERRORS: Record<string, string> = {
+  google_unknown:
+    "That Google account can't sign in here. Existing users: sign in with your password, then connect Google in Settings.",
+  google_full: "New sign-ups are full for now. Please try again tomorrow.",
+  google_failed: "Google sign-in didn't finish. Please try again.",
+  google_off: "Google sign-in isn't set up.",
+};
+
+export function PasswordGate({ google = false }: { google?: boolean }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -27,6 +35,8 @@ export function PasswordGate() {
 
   useEffect(() => {
     isBiometricAvailable().then(setBiometricAvailable);
+    const reason = new URLSearchParams(window.location.search).get("error");
+    if (reason && GOOGLE_ERRORS[reason]) setError(GOOGLE_ERRORS[reason]);
     let cancelled = false;
     restoreSession().then((user) => {
       if (cancelled) return;
@@ -149,6 +159,9 @@ export function PasswordGate() {
           autoFocus
           autoComplete="username"
           autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
           className="text-center"
         />
         <Input
@@ -157,6 +170,7 @@ export function PasswordGate() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="current-password"
+          enterKeyHint="go"
           className="text-center"
         />
         {error && (
@@ -169,6 +183,18 @@ export function PasswordGate() {
         >
           {loading ? "..." : "Sign in"}
         </Button>
+        {google && (
+          <a
+            href="/api/auth/google?mode=login"
+            className="block w-full text-center text-sm rounded-lg py-2"
+            style={{ border: "1px solid var(--border)", color: "var(--foreground)", backgroundColor: "var(--card)" }}
+          >
+            Continue with Google
+          </a>
+        )}
+        <a href="/about" className="block text-center text-sm underline" style={{ color: "var(--muted-foreground)" }}>
+          What is Think Tank?
+        </a>
       </form>
     </div>
   );

@@ -1,39 +1,7 @@
 import { NextRequest } from "next/server";
 import http from "node:http";
 import { Readable } from "node:stream";
-import zlib from "node:zlib";
-import { promisify } from "node:util";
-
-const brotli = promisify(zlib.brotliCompress);
-const gzip = promisify(zlib.gzip);
-
-// JSON below this size isn't worth the CPU to compress.
-const COMPRESS_MIN_BYTES = 1024;
-
-/** Compress a buffered JSON/text body for the phone. Feed pages shrink ~4-5x,
- *  which matters far more over cellular than the ~1 ms it costs here. */
-async function maybeCompress(
-  body: Buffer,
-  acceptEncoding: string,
-  headers: Headers,
-): Promise<Buffer> {
-  if (body.length < COMPRESS_MIN_BYTES || headers.has("content-encoding")) return body;
-  let out: Buffer;
-  if (/\bbr\b/.test(acceptEncoding)) {
-    out = await brotli(body, {
-      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
-    });
-    headers.set("content-encoding", "br");
-  } else if (/\bgzip\b/.test(acceptEncoding)) {
-    out = await gzip(body, { level: 6 });
-    headers.set("content-encoding", "gzip");
-  } else {
-    return body;
-  }
-  headers.set("content-length", String(out.length));
-  headers.append("vary", "accept-encoding");
-  return out;
-}
+import { AUTH_COOKIE, verifyToken } from "@/lib/auth-token";
 
 const BINARY_CONTENT_TYPE = /^(image|video|audio)\//;
 
@@ -46,8 +14,11 @@ async function proxy(req: NextRequest) {
   const ct = req.headers.get("content-type");
   if (ct) headers["content-type"] = ct;
 
-  // Forward user identity injected by middleware
-  const user = req.headers.get("x-think-tank-user");
+  // Check the signed cookie here too, not only in proxy.ts: this handler adds the
+  // internal key, so a proxy bypass must not be able to name a user. Any
+  // client-supplied x-think-tank-user header is ignored.
+  const token = req.cookies.get(AUTH_COOKIE);
+  const user = token ? (await verifyToken(token.value))?.username : undefined;
   if (!user) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -63,8 +34,6 @@ async function proxy(req: NextRequest) {
   if (range) headers["range"] = range;
   const ifRange = req.headers.get("if-range");
   if (ifRange) headers["if-range"] = ifRange;
-
-  const acceptEncoding = req.headers.get("accept-encoding") || "";
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && req.body !== null;
 
@@ -115,16 +84,14 @@ async function proxy(req: NextRequest) {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
           res.on("end", () => {
-            maybeCompress(Buffer.concat(chunks), acceptEncoding, responseHeaders)
-              .then((body) =>
-                resolve(
-                  new Response(new Uint8Array(body), {
-                    status: res.statusCode || 500,
-                    headers: responseHeaders,
-                  })
-                )
-              )
-              .catch(reject);
+            // Next compresses this itself. Don't set content-encoding here: 16.5.0
+            // drops the header and gzips again, which the browser can't read.
+            resolve(
+              new Response(new Uint8Array(Buffer.concat(chunks)), {
+                status: res.statusCode || 500,
+                headers: responseHeaders,
+              })
+            );
           });
         }
 

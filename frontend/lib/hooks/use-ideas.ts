@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 import { fetchIdea, fetchIdeas, deleteIdea, updateIdea, starIdea as apiStarIdea } from "@/lib/api";
 import {
   enqueueCapture,
@@ -181,8 +182,10 @@ export function useIdeas() {
   );
 
   // Read localStorage once per mount, not on every render (it's a JSON.parse of
-  // up to 200 ideas). Lazy useState also keeps it out of the server render.
-  const [cached] = useState(readFeedCache);
+  // up to 200 ideas), and only after hydration so the first render matches the
+  // server's.
+  const hydrated = useHydrated();
+  const cached = useMemo(() => (hydrated ? readFeedCache() : undefined), [hydrated]);
 
   const dataRef = useRef<FeedResponse | undefined>(undefined);
 

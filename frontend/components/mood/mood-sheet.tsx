@@ -8,6 +8,7 @@ import { haptics } from "@/lib/haptics";
 import { useMoods } from "@/lib/hooks/use-moods";
 import { fetchMoods } from "@/lib/api";
 import { MoodSlider } from "./mood-slider";
+import { useVisualViewport } from "@/lib/hooks/use-visual-viewport";
 import {
   MOOD_LABELS,
   MOOD_WORDS,
@@ -77,6 +78,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   const { logMood } = useMoods();
   const [ownOpen, setOwnOpen] = useState(false);
   const [ownText, setOwnText] = useState("");
+  const { keyboardInset, visibleHeight } = useVisualViewport();
   const [custom, setCustom] = useState<CustomWords>({});
   // A year of check-ins (a few KB), only while the sheet is open, so the words
   // you actually use can float to the front.
@@ -180,10 +182,12 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
       />
 
       <div
-        className="fixed left-0 right-0 bottom-0 z-50 rounded-t-2xl flex flex-col"
+        className="fixed left-0 right-0 z-50 rounded-t-2xl flex flex-col"
         style={{
           backgroundColor: "var(--background)",
-          maxHeight: "80dvh",
+          // Ride above the keyboard while typing your own word.
+          bottom: keyboardInset,
+          maxHeight: keyboardInset ? visibleHeight - 12 : "80dvh",
           borderTop: "1px solid var(--border)",
           overflow: "hidden",
         }}
@@ -202,7 +206,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
             <button
               onClick={handleBack}
               aria-label="Back"
-              className="w-7 h-7 rounded-full flex items-center justify-center"
+              className="tap w-7 h-7 rounded-full flex items-center justify-center"
               style={{ backgroundColor: "var(--muted)" }}
             >
               <ChevronLeft size={16} style={{ color: "var(--muted-foreground)" }} />
@@ -228,7 +232,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           <button
             onClick={() => onOpenChange(false)}
             aria-label="Close"
-            className="w-7 h-7 rounded-full flex items-center justify-center"
+            className="tap w-7 h-7 rounded-full flex items-center justify-center"
             style={{ backgroundColor: "var(--muted)" }}
           >
             <X size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -338,7 +342,12 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
                         onBlur={() => { if (!ownText.trim()) setOwnOpen(false); }}
                         maxLength={30}
                         placeholder="Your word"
+                        onFocus={(e) => {
+                          const field = e.currentTarget;
+                          setTimeout(() => field.scrollIntoView({ block: "nearest" }), 350);
+                        }}
                         enterKeyHint="done"
+                        autoCapitalize="none"
                         className="bg-transparent text-sm w-32 outline-none py-1"
                         style={{ color: "var(--foreground)" }}
                       />

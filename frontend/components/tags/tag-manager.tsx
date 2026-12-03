@@ -64,11 +64,18 @@ export function TagManager() {
                 )
               }
               aria-label={`Change colour of ${tag.name}`}
-              className="w-4 h-4 rounded-full flex-shrink-0"
+              className="tap w-4 h-4 mx-1.5 rounded-full flex-shrink-0"
               style={{ backgroundColor: tag.color }}
             />
             <input
               defaultValue={tag.name}
+              aria-label={`Rename ${tag.name}`}
+              autoCapitalize="none"
+              enterKeyHint="done"
+              maxLength={30}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+              }}
               onBlur={(e) => {
                 const next = e.target.value.trim();
                 if (!next || next === tag.name) {
@@ -81,7 +88,7 @@ export function TagManager() {
                   toast.error(err instanceof Error ? err.message : "Rename failed.");
                 });
               }}
-              className="flex-1 bg-transparent outline-none text-sm min-w-0"
+              className="flex-1 h-11 bg-transparent outline-none text-sm min-w-0"
               style={{ color: "var(--foreground)" }}
             />
             <span
@@ -97,7 +104,7 @@ export function TagManager() {
                   setConfirmId(null);
                   removeTag(tag.id).catch(() => toast.error("Could not delete tag."));
                 }}
-                className="text-[11px] px-2 py-1 rounded-md"
+                className="tap text-[11px] px-2 py-1 rounded-md"
                 style={{ backgroundColor: "var(--card)", color: "#ef4444" }}
               >
                 Delete?
@@ -107,7 +114,7 @@ export function TagManager() {
                 type="button"
                 onClick={() => setConfirmId(tag.id)}
                 aria-label={`Delete ${tag.name}`}
-                className="p-1"
+                className="tap p-1"
                 style={{ color: "var(--muted-foreground)" }}
               >
                 <Trash2 size={14} />
@@ -122,17 +129,20 @@ export function TagManager() {
           type="button"
           onClick={() => setColor(nextSwatch(color))}
           aria-label="Change new tag colour"
-          className="w-4 h-4 rounded-full flex-shrink-0"
+          className="tap w-4 h-4 mx-1.5 rounded-full flex-shrink-0"
           style={{ backgroundColor: color }}
         />
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") submit();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
           }}
           placeholder="New tag"
-          className="flex-1 bg-transparent outline-none text-sm min-w-0"
+          autoCapitalize="none"
+          enterKeyHint="done"
+          maxLength={30}
+          className="flex-1 h-11 bg-transparent outline-none text-sm min-w-0"
           style={{ color: "var(--foreground)" }}
         />
         <button
@@ -140,7 +150,7 @@ export function TagManager() {
           onClick={submit}
           disabled={!name.trim() || saving}
           aria-label="Create tag"
-          className="p-1 disabled:opacity-40"
+          className="tap p-1 disabled:opacity-40"
           style={{ color: "var(--muted-foreground)" }}
         >
           <Plus size={16} />

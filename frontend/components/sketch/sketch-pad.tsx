@@ -139,9 +139,11 @@ export function SketchPad({ open, onClose, onSave }: SketchPadProps) {
       <div
         className="flex items-center justify-between px-4 flex-shrink-0"
         style={{
-          height: 56,
+          // Grows with the status bar / Dynamic Island. A fixed height with this
+          // padding squeezed the buttons up underneath it, out of reach.
           borderBottom: "1px solid rgba(255,255,255,0.07)",
-          paddingTop: "env(safe-area-inset-top)",
+          paddingTop: "calc(env(safe-area-inset-top) + 10px)",
+          paddingBottom: 10,
         }}
       >
         <button

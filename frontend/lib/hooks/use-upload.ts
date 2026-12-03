@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { uploadFileWithProgress } from "@/lib/api";
+import { compressVideo, COMPRESS_OVER } from "@/lib/utils/video";
 
 const COMPRESSION_OPTIONS = {
   maxWidthOrHeight: 1920,
@@ -16,6 +17,15 @@ export function useUpload() {
     setUploadProgress(0);
     try {
       const progresses = new Array(files.length).fill(0);
+
+      // Big videos are shrunk first, one at a time to spare the phone's memory.
+      // That counts as the first half of their progress.
+      let queue: Promise<unknown> = Promise.resolve();
+      const shrink = (file: File, report: (p: number) => void) => {
+        const next = queue.then(() => compressVideo(file, report));
+        queue = next;
+        return next;
+      };
 
       const results = await Promise.all(
         files.map(async (file, index) => {
@@ -36,10 +46,14 @@ export function useUpload() {
             }
           }
 
-          return uploadFileWithProgress(ideaId, processedFile, (p) => {
+          const report = (p: number) => {
             progresses[index] = p;
             setUploadProgress(progresses.reduce((a, b) => a + b, 0) / progresses.length);
-          });
+          };
+          const bigVideo = file.type.startsWith("video/") && file.size > COMPRESS_OVER;
+          if (bigVideo) processedFile = await shrink(file, (p) => report(p / 2));
+
+          return uploadFileWithProgress(ideaId, processedFile, (p) => report(bigVideo ? 0.5 + p / 2 : p));
         })
       );
 

@@ -4,12 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isBiometricEnabled, verifyBiometric } from "@/lib/biometric";
 import { Fingerprint } from "lucide-react";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 
 const SESSION_KEY = "tt-unlocked";
 
+/** True if this page is about to be covered by the Face ID lock. Pages that act
+ *  once on their address (?capture=…) must leave it alone until then. */
+export function lockPending(): boolean {
+  return typeof window !== "undefined" && computeInitialState(window.location.pathname) === "locked";
+}
+
 function computeInitialState(pathname: string): "locked" | "unlocked" {
   if (typeof window === "undefined") return "unlocked";
-  if (pathname === "/login") return "unlocked";
+  if (pathname === "/login" || pathname === "/install" || pathname === "/about" || pathname === "/about/prompts") return "unlocked";
   if (!isBiometricEnabled()) return "unlocked";
   if (sessionStorage.getItem(SESSION_KEY) === "1") return "unlocked";
   return "locked";
@@ -17,6 +24,7 @@ function computeInitialState(pathname: string): "locked" | "unlocked" {
 
 export function BiometricGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const hydrated = useHydrated();
   // Synchronous initial decision — no network round-trip, no "checking" flash
   const [state, setState] = useState<"locked" | "unlocked">(() => computeInitialState(pathname));
   const [error, setError] = useState("");
@@ -41,7 +49,9 @@ export function BiometricGate({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (state === "unlocked") return <>{children}</>;
+  // The server can't know about the lock, so the very first render has to match
+  // its HTML; the lock takes over immediately afterwards.
+  if (!hydrated || state === "unlocked") return <>{children}</>;
 
   return (
     <div

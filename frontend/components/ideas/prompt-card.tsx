@@ -65,11 +65,11 @@ export function PromptCard({
           </p>
           <div className="flex gap-1 -mr-1 -mt-0.5">
             <button onClick={reroll} aria-label="Different prompt"
-              className="w-7 h-7 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
+              className="tap w-7 h-7 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
               <Dices size={15} style={{ color: "var(--muted-foreground)" }} />
             </button>
             <button onClick={() => onUse(null)} aria-label="Write without a prompt"
-              className="w-7 h-7 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
+              className="tap w-7 h-7 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
               <X size={15} style={{ color: "var(--muted-foreground)" }} />
             </button>
           </div>
@@ -97,7 +97,7 @@ export function PromptCard({
         <span className="text-[12.5px] truncate">{suggestion.text}</span>
       </button>
       <button onClick={reroll} aria-label="Different prompt"
-        className="w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
+        className="tap w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center active:scale-90 transition-transform">
         <Dices size={14} style={{ color: "var(--muted-foreground)" }} />
       </button>
       <button
@@ -106,7 +106,7 @@ export function PromptCard({
           setHidden(true);
         }}
         aria-label="Hide prompts for today"
-        className="w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center active:scale-90 transition-transform"
+        className="tap w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center active:scale-90 transition-transform"
       >
         <X size={13} style={{ color: "var(--muted-foreground)", opacity: 0.6 }} />
       </button>

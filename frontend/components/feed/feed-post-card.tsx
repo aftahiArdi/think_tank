@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { X, Star } from "lucide-react";
+import { X, Star, Video, Mic } from "lucide-react";
 import { AvatarCircle } from "./avatar-circle";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
@@ -139,13 +139,13 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
             {videos.map((m) => (
               <div key={m.id} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs"
                 style={{ backgroundColor: "var(--muted)", color: "var(--muted-foreground)" }}>
-                🎥 Video
+                <Video size={13} aria-hidden /> Video
               </div>
             ))}
             {audios.map((m) => (
               <div key={m.id} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs"
                 style={{ backgroundColor: "var(--muted)", color: "var(--muted-foreground)" }}>
-                🎙️ Voice memo
+                <Mic size={13} aria-hidden /> Voice memo
               </div>
             ))}
           </div>

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { Shuffle, ChevronLeft, ChevronRight, Loader2, Sparkles } from "lucide-react";
@@ -24,7 +25,8 @@ function timeAgoLabel(dateStr: string): string {
   const weeks = Math.floor(days / 7);
   if (weeks < 5) return `${weeks} week${weeks !== 1 ? "s" : ""} ago`;
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months} month${months !== 1 ? "s" : ""} ago`;
+  // Days 360-364 count as 11 months, not "0 years".
+  if (days < 365) return `${Math.min(months, 11)} month${months !== 1 ? "s" : ""} ago`;
   const years = Math.floor(days / 365);
   return `${years} year${years !== 1 ? "s" : ""} ago`;
 }
@@ -91,8 +93,10 @@ function writeOtdCache(data: { ideas: Idea[] }) {
 export function Flashback(_props: FlashbackProps) {
   // On This Day — cached in localStorage so cold start paints from disk instantly
   // instead of waiting on the Flask round-trip through the Tailscale funnel.
+  const hydrated = useHydrated();
+  const cached = useMemo(() => (hydrated ? readOtdCache() : undefined), [hydrated]);
   const { data: onThisDay } = useSWR("flashback-otd", () => fetchOnThisDay(), {
-    fallbackData: readOtdCache(),
+    fallbackData: cached,
     onSuccess: (d) => writeOtdCache(d),
   });
   const flashbackIdeas = onThisDay?.ideas ?? [];
@@ -172,7 +176,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i - 1 + flashbackIdeas.length) % flashbackIdeas.length)
                 }
-                className="w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronLeft size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -184,7 +188,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i + 1) % flashbackIdeas.length)
                 }
-                className="w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronRight size={14} style={{ color: "var(--muted-foreground)" }} />

@@ -6,6 +6,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { useVisualViewport } from "@/lib/hooks/use-visual-viewport"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -43,10 +44,18 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  style,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  // With the on-screen keyboard up, centre the dialog in the part still visible
+  // so the field being typed in isn't hidden behind the keys.
+  const { keyboardInset, visibleHeight } = useVisualViewport()
+  const aboveKeyboard = keyboardInset
+    ? { top: `calc(100% - ${keyboardInset + visibleHeight / 2}px)`, maxHeight: visibleHeight - 16 }
+    : undefined
+
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -56,6 +65,11 @@ function DialogContent({
           "fixed top-1/2 left-1/2 z-50 flex flex-col overflow-hidden w-full max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem-2*max(env(safe-area-inset-top),env(safe-area-inset-bottom)))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-background text-sm ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
+        style={{ ...(style as React.CSSProperties), ...aboveKeyboard }}
+        onFocus={(e) => {
+          const field = e.target as HTMLElement
+          if (field.matches("input, textarea")) setTimeout(() => field.scrollIntoView({ block: "nearest" }), 350)
+        }}
         {...props}
       >
         <div className="grid gap-4 p-4 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">

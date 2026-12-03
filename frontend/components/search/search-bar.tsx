@@ -43,8 +43,9 @@ export function SearchBar({ query, onQueryChange, onClear }: SearchBarProps) {
           }}
           autoComplete="off"
           autoCorrect="off"
+          autoCapitalize="none"
           spellCheck={false}
-          className="flex-1 bg-transparent outline-none text-sm [&::-webkit-search-cancel-button]:hidden"
+          className="flex-1 min-w-0 h-11 -my-2.5 bg-transparent outline-none text-sm [&::-webkit-search-cancel-button]:hidden"
           style={{ color: "var(--foreground)" }}
         />
         {query.length > 0 ? (
@@ -54,7 +55,7 @@ export function SearchBar({ query, onQueryChange, onClear }: SearchBarProps) {
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
-            className="p-1 -mr-1 rounded-md"
+            className="tap p-1 -mr-1 rounded-md"
             style={{ color: "var(--muted-foreground)" }}
           >
             <X size={16} />

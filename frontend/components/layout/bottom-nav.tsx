@@ -48,14 +48,7 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
         {/* Nav tabs */}
         <div
           ref={containerRef}
-          className="relative flex items-center p-1 rounded-2xl"
-          style={{
-            backgroundColor: "var(--card)",
-            border: "1px solid var(--border)",
-            backdropFilter: "blur(24px)",
-            WebkitBackdropFilter: "blur(24px)",
-            boxShadow: "0 4px 24px rgba(0,0,0,0.15), 0 1px 0 rgba(255,255,255,0.05) inset",
-          }}
+          className="tt-glass relative flex items-center p-1 rounded-2xl"
         >
           {pill.w > 0 && (
             <div

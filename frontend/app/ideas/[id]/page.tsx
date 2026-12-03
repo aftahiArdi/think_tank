@@ -1,5 +1,7 @@
 "use client";
 
+import { PromptLine } from "@/components/ideas/prompt-line";
+import { goBack } from "@/lib/go-back";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
@@ -117,7 +119,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
     try {
       await deleteIdea(idea.id);
       removeFeedIdea(idea.id).catch(() => {});
-      router.back();
+      goBack(router);
     } catch {
       toast.error("Failed to delete idea.");
       setDeleting(false);
@@ -149,7 +151,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
   };
 
   // Drag from the left edge to go back, like a native iOS navigation stack.
-  const swipeRef = useSwipeBack<HTMLDivElement>(() => router.back());
+  const swipeRef = useSwipeBack<HTMLDivElement>(() => goBack(router));
 
   return (
     <div ref={swipeRef} className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
@@ -164,7 +166,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
         }}
       >
         <button
-          onClick={() => router.back()}
+          onClick={() => goBack(router)}
           className="flex items-center gap-1.5 text-sm font-medium"
           style={{ color: "var(--muted-foreground)" }}
         >
@@ -263,10 +265,8 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
             >
               {idea.prompt && (
-                <p className="text-[13px] italic mb-2.5 pb-2.5"
-                  style={{ color: "var(--muted-foreground)", borderBottom: "1px solid var(--border)" }}>
-                  {idea.prompt}
-                </p>
+                <PromptLine prompt={idea.prompt} className="text-[13px] italic mb-2.5 pb-2.5"
+                  style={{ color: "var(--muted-foreground)", borderBottom: "1px solid var(--border)" }} />
               )}
               <p className="text-base leading-relaxed select-text whitespace-pre-wrap"
                 style={{ color: "var(--foreground)" }}>

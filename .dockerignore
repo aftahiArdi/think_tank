@@ -9,3 +9,5 @@ uploads/
 frontend/
 *.db
 .git/
+.env.*
+*.bak-*

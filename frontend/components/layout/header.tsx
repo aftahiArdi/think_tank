@@ -37,7 +37,7 @@ export function Header({
         </h1>
         {ideaCount > 0 && (
           <p className="text-[10px]" style={{ color: "var(--muted-foreground)" }}>
-            <CountUp target={ideaCount} /> ideas
+            <CountUp target={ideaCount} /> {ideaCount === 1 ? "idea" : "ideas"}
           </p>
         )}
       </div>

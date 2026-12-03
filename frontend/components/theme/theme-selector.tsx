@@ -1,5 +1,6 @@
 "use client";
 
+import { Check } from "lucide-react";
 import { useTheme } from "@/components/theme/theme-provider";
 import type { ThemeName } from "@/lib/types";
 
@@ -45,7 +46,7 @@ export function ThemeSelector() {
                 className="text-[9px] font-medium leading-none"
                 style={{ color: t.accent }}
               >
-                {active ? "✓ " : ""}{t.label}
+                {active && <Check size={9} strokeWidth={3} className="inline-block align-[-1px] mr-0.5" />}{t.label}
               </span>
             </button>
           );

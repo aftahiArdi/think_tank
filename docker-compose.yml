@@ -12,6 +12,9 @@ services:
       - /home/ardi/Projects/think_tank/uploads:/app/uploads
     environment:
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}
+      - GOOGLE_ALLOWED_EMAILS=${GOOGLE_ALLOWED_EMAILS:-}
+      - GOOGLE_SIGNUP=${GOOGLE_SIGNUP:-}
+      - GOOGLE_MAX_GUESTS=${GOOGLE_MAX_GUESTS:-50}
     restart: always
 
   nextjs:
@@ -24,6 +27,9 @@ services:
     environment:
       - PORT=3004
       - API_URL=http://flask:6000
+      - PUBLIC_URL=${PUBLIC_URL:-https://ardi.tail351339.ts.net}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
       - COOKIE_SECRET=${COOKIE_SECRET:?set COOKIE_SECRET in .env}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}
     depends_on:

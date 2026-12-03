@@ -216,6 +216,20 @@ export async function fetchFeed() {
   return handleResponse<{ posts: import("./types").FeedPost[] }>(res);
 }
 
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  avatar_url: string | null;
+  words: number;
+  notes: number;
+  is_me: boolean;
+}
+
+export async function fetchLeaderboard() {
+  const res = await fetch(`${API_BASE}/leaderboard`);
+  return handleResponse<{ week_start: string; entries: LeaderboardEntry[] }>(res);
+}
+
 export async function shareIdea(ideaId: number) {
   const res = await fetch(`${API_BASE}/feed/share/${ideaId}`, { method: "POST" });
   return handleResponse<{ id: number }>(res);
@@ -231,7 +245,25 @@ export async function fetchProfile() {
   return handleResponse<{ username: string; avatar_url: string | null }>(res);
 }
 
-export async function uploadAvatar(file: File) {
+/** A profile photo is only ever shown as a small circle, and a straight-from-camera
+ *  file is slow to load and can be over the upload limit, so shrink it first. */
+async function shrinkAvatar(file: File): Promise<File> {
+  try {
+    const { default: imageCompression } = await import("browser-image-compression");
+    const small = await imageCompression(file, {
+      maxWidthOrHeight: 1024,
+      maxSizeMB: 0.5,
+      fileType: "image/jpeg",
+      useWebWorker: false, // the worker loads its script from a public CDN
+    });
+    return new File([small], "avatar.jpg", { type: "image/jpeg" });
+  } catch {
+    return file; // a format this browser can't decode (HEIC): the server converts it
+  }
+}
+
+export async function uploadAvatar(original: File) {
+  const file = await shrinkAvatar(original);
   const formData = new FormData();
   formData.append("file", file, file.name);
   const res = await fetch(`${API_BASE}/profile/avatar`, {

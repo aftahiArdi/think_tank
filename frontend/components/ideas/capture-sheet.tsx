@@ -509,7 +509,7 @@ export function CaptureSheet({
         setSealPicker(false);
         onOpenChange(false);
         globalMutate("capsules").catch(() => {});
-        toast.success(`Sealed until ${prettyDay(until)} 🔒`);
+        toast.success(`Sealed until ${prettyDay(until)}`, { icon: <Lock size={16} /> });
       } catch (e) {
         toast.error(`Couldn't seal it: ${e instanceof Error ? e.message : "unknown error"}`);
       } finally {
@@ -590,7 +590,8 @@ export function CaptureSheet({
   };
 
   const hasMedia = files.length > 0 || !!sketchBlob || !!audioPreview;
-  const canSave = !saving && !uploading && recorderCanSave(rec) &&
+  const [tagPending, setTagPending] = useState(false);
+  const canSave = !saving && !uploading && !tagPending && recorderCanSave(rec) &&
     (seal ? !!content.trim() && !hasMedia : !!content.trim() || hasMedia);
 
   // Keyboard: Esc closes, ⌘/Ctrl+Enter saves. Window-level so it works wherever
@@ -746,7 +747,7 @@ export function CaptureSheet({
               <button
                 onClick={() => onOpenChange(false)}
                 aria-label="Close"
-                className="w-7 h-7 rounded-full flex items-center justify-center"
+                className="tap w-7 h-7 rounded-full flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <X size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -899,9 +900,8 @@ export function CaptureSheet({
             </div>
           )}
 
-          {/* Tags — renders nothing until the user has created some, so an
-              empty tag list costs zero height in the capture path. */}
-          <TagChips mode="select" value={tagIds} onChange={setTagIds} />
+          {/* Tags: pick one, or make a new one without leaving the note. */}
+          <TagChips mode="select" value={tagIds} onChange={setTagIds} onPendingChange={setTagPending} />
 
           {/* Media buttons */}
           <div className="flex gap-2">

@@ -1,0 +1,58 @@
+.phone {
+  width: 100%;
+  aspect-ratio: 585 / 1200;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 5px solid #262626;
+  background: #0a0a0a;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.7);
+}
+.shot { display: block; width: 100%; height: auto; aspect-ratio: 585 / 1200; }
+
+/* Three frames stacked in a column, sliding up one screen at a time. */
+.swipe { animation: swipe 9s cubic-bezier(0.7, 0, 0.2, 1) infinite; }
+@keyframes swipe {
+  0%, 27% { transform: translateY(0); }
+  33%, 60% { transform: translateY(-33.3333%); }
+  66%, 93% { transform: translateY(-66.6667%); }
+  100% { transform: translateY(0); }
+}
+
+/* Three frames on top of each other, shown one after another. */
+.story { display: grid; }
+.story > img { grid-area: 1 / 1; opacity: 0; animation: story 9s steps(1, end) infinite; }
+.story > img:nth-child(1) { animation-delay: 0s; opacity: 1; }
+.story > img:nth-child(2) { animation-delay: 3s; }
+.story > img:nth-child(3) { animation-delay: 6s; }
+@keyframes story {
+  0% { opacity: 1; }
+  33.34%, 100% { opacity: 0; }
+}
+
+/* Two frames taking turns. */
+.flip { display: grid; }
+.flip > img { grid-area: 1 / 1; }
+.flip > img:nth-child(2) { opacity: 0; animation: flip 6s steps(1, end) infinite; }
+@keyframes flip {
+  0% { opacity: 0; }
+  50%, 100% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe, .story > img, .flip > img { animation: none; }
+}
+
+/* Swipeable row on phones; wraps into a grid-like row on wider screens. */
+.row {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  margin: 0 -20px;
+  padding: 4px 20px 16px;
+  scroll-padding: 0 20px;
+}
+.card { flex: 0 0 230px; scroll-snap-align: start; }
+@media (min-width: 768px) {
+  .row { flex-wrap: wrap; justify-content: center; overflow: visible; }
+}

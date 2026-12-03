@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
-import { BookOpen, Flame, Sparkles, Play } from "lucide-react";
+import { BookOpen, Flame, Sparkles, Play, Check } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { fetchCapsules, fetchStatsOverview, type StatsOverview } from "@/lib/api";
 import { prettyDay } from "@/lib/capsule";
@@ -107,13 +107,13 @@ function Milestones({ words }: { words: number }) {
           {p.passed.slice(-3).map((b) => (
             <span key={b.title} className="flex items-center gap-1 text-[10.5px] px-2 py-1 rounded-full"
               style={{ backgroundColor: "color-mix(in oklab, var(--primary) 14%, transparent)", color: "var(--foreground)" }}>
-              <BookOpen size={10} /> {b.title} ✓
+              <BookOpen size={10} /> {b.title} <Check size={10} strokeWidth={3} />
             </span>
           ))}
         </div>
       )}
 
-      <button onClick={() => setShowAll((v) => !v)} className="text-[10.5px] mt-3"
+      <button onClick={() => setShowAll((v) => !v)} className="tap text-[10.5px] mt-3"
         style={{ color: "var(--muted-foreground)" }}>
         {showAll ? "Hide" : "See"} the whole shelf
       </button>
@@ -123,7 +123,7 @@ function Milestones({ words }: { words: number }) {
             const done = b.words <= words;
             return (
               <div key={b.title} className="flex items-center gap-2 text-[11px]">
-                <span className="w-4 text-center">{done ? "✓" : ""}</span>
+                <span className="w-4 flex justify-center">{done && <Check size={12} strokeWidth={3} />}</span>
                 <span className="flex-1 truncate" style={{ color: done ? "var(--foreground)" : "var(--muted-foreground)" }}>
                   {b.title} <span style={{ opacity: 0.6 }}>· {b.author}</span>
                 </span>
@@ -179,7 +179,7 @@ function WeeklyStreak({ s }: { s: StatsOverview }) {
                   border: hit ? "none" : `1.5px ${future ? "dashed" : "solid"} ${isToday ? "var(--primary)" : "var(--border)"}`,
                   opacity: future ? 0.5 : 1,
                 }}>
-                {hit ? "✓" : d.getDate()}
+                {hit ? <Check size={14} strokeWidth={3} /> : d.getDate()}
               </div>
               <span className="text-[9px]" style={{ color: isToday ? "var(--foreground)" : "var(--muted-foreground)" }}>{label[0]}</span>
             </div>
@@ -264,7 +264,7 @@ export function StatsView(_props: StatsViewProps) {
           <Play size={16} style={{ color: "var(--primary)" }} />
           <p className="text-sm font-semibold mt-2" style={{ color: "var(--foreground)" }}>Rewind</p>
           <p className="text-[10px]" style={{ color: "var(--muted-foreground)" }}>
-            {s.replies > 0 ? `${s.replies} replies to past you` : "scroll your past"}
+            {s.replies > 0 ? `${s.replies} ${s.replies === 1 ? "reply" : "replies"} to past you` : "scroll your past"}
           </p>
         </button>
       </div>

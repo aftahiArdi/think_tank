@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { startupImages } from "@/lib/splash";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { BiometricGate } from "@/components/auth/biometric-gate";
 import { SyncStatus } from "@/components/layout/sync-status";
@@ -14,7 +15,10 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "Think Tank",
+    startupImage: startupImages,
   },
+  // iOS only shows the launch images with its own spelling of this tag.
+  other: { "apple-mobile-web-app-capable": "yes" },
   icons: {
     icon: "/icon.svg",
     apple: "/apple-touch-icon.png",
@@ -40,11 +44,17 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("think-tank-theme");if(t)document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme","minimal-dark")}catch(e){document.documentElement.setAttribute("data-theme","minimal-dark")}})();if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
+            __html: `(function(){try{var t=localStorage.getItem("think-tank-theme");if(t)document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme","minimal-dark")}catch(e){document.documentElement.setAttribute("data-theme","minimal-dark")}})();try{if(sessionStorage.getItem("tt-intro")||location.search.indexOf("capture=")>-1)document.documentElement.classList.add("tt-no-intro");sessionStorage.setItem("tt-intro","1")}catch(e){}if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
           }}
         />
       </head>
       <body>
+        {/* Opening animation: plain HTML and CSS, so it shows before any code runs. */}
+        <div id="tt-intro" aria-hidden="true">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icon-192.png" alt="" />
+          <p>think tank</p>
+        </div>
         <ThemeProvider>
           <Providers>
             <BiometricGate>

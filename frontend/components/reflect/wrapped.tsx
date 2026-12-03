@@ -11,6 +11,7 @@ import { X, Loader2, ChevronDown, PenLine } from "lucide-react";
 import { fetchWrapped, type Wrapped as WrappedData } from "@/lib/api";
 import { bookProgress, pages, BOOKS } from "@/lib/books";
 import { openReflect } from "@/lib/reflect-events";
+import { feedViewState } from "@/lib/feed-view-state";
 
 const DAY_NAMES = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
 const SLIDE_MS = 6500;
@@ -232,7 +233,12 @@ function prevMonth(m: string) {
 
 export function Wrapped({ open, month: initialMonth, onClose }: { open: boolean; month?: string; onClose: () => void }) {
   const [month, setMonth] = useState<string | undefined>(initialMonth);
-  const [i, setI] = useState(0);
+  // Picks up on the same slide after opening a note from it and coming back.
+  const [i, setI] = useState(() => feedViewState.wrapped.slide);
+  useEffect(() => {
+    feedViewState.wrapped.slide = i;
+    if (month) feedViewState.wrapped.month = month;
+  }, [i, month]);
   const [paused, setPaused] = useState(false);
   const [picker, setPicker] = useState(false);
   const holdRef = useRef<number | null>(null);

@@ -1,5 +1,6 @@
 "use client";
 
+import { goBack } from "@/lib/go-back";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -57,7 +58,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
         }}
       >
         <button
-          onClick={() => router.back()}
+          onClick={() => goBack(router)}
           className="flex items-center gap-1.5 text-sm font-medium"
           style={{ color: "var(--muted-foreground)" }}
         >

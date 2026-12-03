@@ -14,6 +14,11 @@ export async function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
+    pathname === "/install" ||
+    pathname === "/about" ||
+    pathname === "/about/prompts" ||
+    pathname.startsWith("/shots/") ||
+    pathname.startsWith("/splash/") ||
     pathname === "/manifest.json" ||
     pathname === "/sw.js" ||
     pathname === "/icon.svg" ||

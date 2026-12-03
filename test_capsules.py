@@ -67,7 +67,7 @@ def test_due_capsule_opens_once_as_a_dated_note(cl):
     conn.close()
     assert len(rows) == 1
     assert rows[0][1] == days_ago(90)  # dated when it was written
-    assert rows[0][2].startswith("📬 Time capsule, sealed") and "What do you hope for?" in rows[0][2]
+    assert rows[0][2].startswith("Time capsule, sealed") and "What do you hope for?" in rows[0][2]
 
 
 def test_rewind_leads_with_unread_capsule_until_seen(cl):

@@ -8,9 +8,10 @@ import re
 import threading
 import time
 import bcrypt as _bcrypt
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+from create_users import DEFAULT_CATEGORIES
 
 # --- Timezone Setup ---
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
@@ -171,6 +172,25 @@ def init_db():
             created_at DATETIME NOT NULL
         )
     ''')
+
+    # Google sign-in: which Google identity (the stable `sub`, never the email)
+    # opens which account. created_account marks users who have no password.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS google_accounts (
+            user_id INTEGER PRIMARY KEY,
+            google_sub TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL,
+            created_account INTEGER NOT NULL DEFAULT 0,
+            linked_at TEXT NOT NULL,
+            guest INTEGER NOT NULL DEFAULT 0,
+            blocked INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
+    cursor.execute("PRAGMA table_info(google_accounts)")
+    google_cols = [col[1] for col in cursor.fetchall()]
+    for col in ("guest", "blocked"):
+        if col not in google_cols:
+            cursor.execute(f"ALTER TABLE google_accounts ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
 
     # shared_feed table
     cursor.execute('''
@@ -496,6 +516,274 @@ def login():
         _login_failures.pop(username, None)
 
     return jsonify({'username': username, 'user_id': user_id}), 200
+
+
+# --- Guests (open Google sign-up) ---
+# Anyone who signs themselves up is a "guest". Members (created on the server or
+# invited) and guests never see each other's shared posts, media or avatars, and
+# guests are capped so a stranger can't fill the disk.
+
+GUEST_FILE_BYTES = 100 * 1024 * 1024
+GUEST_STORAGE_BYTES = 500 * 1024 * 1024
+GUEST_AVATAR_BYTES = 100 * 1024 * 1024
+GUEST_BODY_BYTES = 200 * 1024
+GUEST_WRITES_PER_DAY = 1000
+GUESTS_PER_DAY = 10
+DEFAULT_MAX_GUESTS = 50
+_LEGACY_SHARED_PATHS = frozenset({'/add_note', '/add_todo', '/list_todos', '/complete_todo', '/delete_todo'})
+_guest_writes: dict = {}     # username -> (day, count)
+_guest_reserved: dict = {}   # username -> bytes of uploads in flight
+_guest_lock = threading.Lock()
+
+
+def _guest_sql(column: str) -> str:
+    """SQL for "is the user in `column` a guest" (0 or 1)."""
+    return f'COALESCE((SELECT guest FROM google_accounts WHERE user_id = {column}), 0)'
+
+
+def _guest_flags(where: str, value):
+    """(guest, blocked) for one user, matched by `where` (u.id or u.username)."""
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            f'SELECT g.guest, g.blocked FROM google_accounts g JOIN users u ON u.id = g.user_id WHERE {where} = ?',
+            (value,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if 'no such table' not in str(e):  # older test schemas; init_db always creates it
+            raise
+        row = None
+    finally:
+        conn.close()
+    return (bool(row[0]), bool(row[1])) if row else (False, False)
+
+
+def _is_guest(user_id) -> int:
+    return int(_guest_flags('u.id', user_id)[0])
+
+
+def _disk_used(username: str) -> int:
+    total = 0
+    for root in (os.path.join('uploads', username), os.path.join('uploads', '.thumbs', '240', username),
+                 os.path.join('uploads', '.thumbs', '1080', username)):
+        for folder, _, files in os.walk(root):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(folder, f))
+                except OSError:
+                    pass
+    return total
+
+
+@app.before_request
+def _limit_guests():
+    username = request.headers.get('X-Think-Tank-User', '').strip().lower()
+    if not username or request.endpoint is None:
+        return None
+    guest, blocked = _guest_flags('u.username', username)
+    if blocked:
+        return jsonify({'error': 'This account is blocked'}), 403
+    if not guest:
+        return None
+    if request.path in _LEGACY_SHARED_PATHS:
+        return jsonify({'error': 'Not found'}), 404
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    today = datetime.now(VANCOUVER_TZ).date()
+    with _guest_lock:
+        day, count = _guest_writes.get(username, (today, 0))
+        count = count if day == today else 0
+        if count >= GUEST_WRITES_PER_DAY:
+            return jsonify({'error': 'Daily limit reached. Try again tomorrow.'}), 429
+        _guest_writes[username] = (today, count + 1)
+    length = request.content_length
+    if length is None and request.headers.get('Transfer-Encoding'):
+        return jsonify({'error': 'Content-Length required'}), 411
+    length = length or 0
+    limit = {'/upload': GUEST_FILE_BYTES, '/profile/avatar': GUEST_AVATAR_BYTES}.get(request.path, GUEST_BODY_BYTES)
+    if length > limit:
+        return jsonify({'error': 'Too large'}), 413
+    if request.path == '/upload':
+        with _guest_lock:
+            held = _guest_reserved.get(username, 0)
+            if _disk_used(username) + held + length > GUEST_STORAGE_BYTES:
+                return jsonify({'error': 'Storage limit reached'}), 413
+            _guest_reserved[username] = held + length
+        g.reserved = (username, length)
+    return None
+
+
+@app.teardown_request
+def _release_guest_upload(_exc):
+    reserved = g.pop('reserved', None)
+    if reserved:
+        with _guest_lock:
+            _guest_reserved[reserved[0]] -= reserved[1]
+
+
+# --- Google sign-in ---
+# The Next.js server does the OAuth exchange and passes the verified identity
+# here. These routes require X-Auth-Server, which the browser-facing /api/flask
+# proxy never forwards, so a signed-in user can't submit an identity of their own.
+
+def _google_identity():
+    """(sub, email) from the request body, or None unless Google verified the email."""
+    data = request.get_json(silent=True) or {}
+    sub = str(data.get('sub') or '').strip()
+    email = str(data.get('email') or '').strip().lower()
+    if not sub or '@' not in email or data.get('email_verified') is not True:
+        return None
+    return sub, email
+
+
+def _invited(email: str) -> bool:
+    allowed = os.environ.get('GOOGLE_ALLOWED_EMAILS', '')
+    return email in {e.strip().lower() for e in allowed.split(',') if e.strip()}
+
+
+def _free_username(cursor, email: str) -> str:
+    # Letters, digits and _ only: usernames go into cookies and upload paths.
+    base = re.sub(r'[^a-z0-9_]', '', email.split('@')[0])[:24] or 'user'
+    if base in ('avatars', 'thumbs'):
+        base = 'user'
+    name, n = base, 1
+    while cursor.execute('SELECT 1 FROM users WHERE username = ?', (name,)).fetchone():
+        n += 1
+        name = f'{base}{n}'
+    return name
+
+
+_google_lock = threading.Lock()
+
+
+@app.before_request
+def _require_auth_server():
+    if request.path.startswith('/auth/google/') and request.headers.get('X-Auth-Server') != '1':
+        return jsonify({'error': 'Not found'}), 404
+    return None
+
+
+@app.route('/auth/google/login', methods=['POST'])
+def google_login():
+    identity = _google_identity()
+    if identity is None:
+        return jsonify({'error': 'Google did not verify this email'}), 403
+    sub, email = identity
+    with _google_lock:
+        conn = get_conn()
+        try:
+            cursor = conn.cursor()
+            row = cursor.execute(
+                'SELECT u.username, g.blocked FROM google_accounts g JOIN users u ON u.id = g.user_id '
+                'WHERE g.google_sub = ?', (sub,)).fetchone()
+            if row and row[1]:
+                return jsonify({'error': 'This account is blocked'}), 403
+            if row:
+                return jsonify({'username': row[0], 'created': False}), 200
+            # An email already linked under another identity is never matched by address.
+            taken = cursor.execute('SELECT 1 FROM google_accounts WHERE email = ?', (email,)).fetchone()
+            invited = _invited(email)
+            if taken or not (invited or os.environ.get('GOOGLE_SIGNUP', '').strip().lower() == 'open'):
+                return jsonify({'error': 'This Google account is not linked or invited'}), 403
+            if not invited:
+                total = cursor.execute('SELECT COUNT(*) FROM google_accounts WHERE guest = 1').fetchone()[0]
+                since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S')
+                recent = cursor.execute(
+                    'SELECT COUNT(*) FROM google_accounts WHERE guest = 1 AND linked_at > ?', (since,)).fetchone()[0]
+                max_guests = int(os.environ.get('GOOGLE_MAX_GUESTS') or DEFAULT_MAX_GUESTS)
+                if total >= max_guests or recent >= GUESTS_PER_DAY:
+                    return jsonify({'error': 'Sign-ups are full for now'}), 429
+            username = _free_username(cursor, email)
+            now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            # A random password nobody knows: the account is Google-only.
+            unusable = _bcrypt.hashpw(secrets.token_urlsafe(48).encode(), _bcrypt.gensalt()).decode()
+            cursor.execute('INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
+                           (username, unusable, now))
+            user_id = cursor.lastrowid
+            cursor.executemany(
+                'INSERT INTO categories (name, color, sort_order, user_id) VALUES (?, ?, ?, ?)',
+                [(name, color, order, user_id) for name, color, order in DEFAULT_CATEGORIES])
+            cursor.execute(
+                'INSERT INTO google_accounts (user_id, google_sub, email, created_account, linked_at, guest) '
+                'VALUES (?, ?, ?, 1, ?, ?)', (user_id, sub, email, now, int(not invited)))
+            conn.commit()
+            return jsonify({'username': username, 'created': True}), 200
+        finally:
+            conn.close()
+
+
+def _drop_empty_guest(conn, guest_id: int, claimant_id: int) -> bool:
+    """A member who tapped "Continue with Google" before connecting it gets a
+    stray guest account. Remove it, if it holds nothing, so they can link."""
+    if _is_guest(claimant_id):
+        return False
+    row = conn.execute('SELECT u.username FROM google_accounts g JOIN users u ON u.id = g.user_id '
+                       'WHERE g.user_id = ? AND g.guest = 1 AND g.blocked = 0', (guest_id,)).fetchone()
+    if not row:
+        return False
+    for table in ('ideas', 'moods', 'capsules'):
+        if conn.execute(f'SELECT 1 FROM {table} WHERE user_id = ? LIMIT 1', (guest_id,)).fetchone():
+            return False
+    conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (guest_id,))
+    conn.execute('DELETE FROM categories WHERE user_id = ?', (guest_id,))
+    conn.execute('DELETE FROM users WHERE id = ?', (guest_id,))
+    _user_id_cache.pop(row[0], None)
+    return True
+
+
+@app.route('/auth/google/link', methods=['POST'])
+def google_link():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    identity = _google_identity()
+    if identity is None:
+        return jsonify({'error': 'Google did not verify this email'}), 403
+    sub, email = identity
+    with _google_lock:
+        conn = get_conn()
+        try:
+            owner = conn.execute('SELECT user_id FROM google_accounts WHERE google_sub = ?', (sub,)).fetchone()
+            if owner and owner[0] != user_id and not _drop_empty_guest(conn, owner[0], user_id):
+                return jsonify({'error': 'That Google account is linked to someone else'}), 409
+            now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute(
+                'INSERT INTO google_accounts (user_id, google_sub, email, linked_at) VALUES (?, ?, ?, ?) '
+                'ON CONFLICT(user_id) DO UPDATE SET google_sub = excluded.google_sub, '
+                'email = excluded.email, linked_at = excluded.linked_at',
+                (user_id, sub, email, now))
+            conn.commit()
+            return jsonify({'email': email}), 200
+        finally:
+            conn.close()
+
+
+@app.route('/auth/google/status', methods=['GET'])
+def google_status():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    row = conn.execute('SELECT email, created_account FROM google_accounts WHERE user_id = ?',
+                       (user_id,)).fetchone()
+    conn.close()
+    return jsonify({'email': row[0] if row else None, 'can_unlink': bool(row) and not row[1]}), 200
+
+
+@app.route('/auth/google/link', methods=['DELETE'])
+def google_unlink():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    try:
+        row = conn.execute('SELECT created_account FROM google_accounts WHERE user_id = ?', (user_id,)).fetchone()
+        if row and row[0]:
+            return jsonify({'error': 'Google is the only way into this account'}), 400
+        conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (user_id,))
+        conn.commit()
+        return jsonify({'email': None}), 200
+    finally:
+        conn.close()
 
 
 # --- Legacy endpoints (iOS Shortcut / todo) ---
@@ -1889,7 +2177,7 @@ def open_due_capsules(conn, user_id=None):
     cur.execute('BEGIN IMMEDIATE')
     rows = cur.execute(q, args).fetchall()
     for r in rows:
-        label = f"📬 Time capsule, sealed {_pretty_date(r['created_at'])}"
+        label = f"Time capsule, sealed {_pretty_date(r['created_at'])}"
         prompt = f"{label} · {r['prompt']}"[:500] if r['prompt'] else label
         cur.execute(
             'INSERT INTO ideas (content, timestamp, user_id, prompt) VALUES (?, ?, ?, ?)',
@@ -2065,7 +2353,7 @@ def notify_test():
     conn.close()
     if not r or not r['topic']:
         return jsonify({'error': 'Turn notifications on first.'}), 400
-    ok = ntfy_send(r['topic'], 'Think Tank', 'Notifications are working ✍️', click=APP_URL)
+    ok = ntfy_send(r['topic'], 'Think Tank', 'Notifications are working.', click=APP_URL)
     return (jsonify({'ok': True}), 200) if ok else (jsonify({'error': 'Could not reach ntfy.'}), 502)
 
 
@@ -2736,21 +3024,24 @@ def upload_file():
 
 
 def _can_view_upload(filename: str) -> bool:
-    """Avatars are visible to every signed-in user. Any other file must be
-    attached to an idea the caller owns, or one that is on the shared feed."""
-    if filename.startswith('avatars/'):
-        return True
+    """Avatars are visible within the caller's circle (members or guests). Any
+    other file must be on an idea the caller owns, or one shared in that circle."""
     user_id = get_user_id()
     if user_id is None:
         return False
+    guest = _is_guest(user_id)
     conn = get_conn()
+    if filename.startswith('avatars/'):
+        row = conn.execute('SELECT id FROM users WHERE avatar_filename = ?', (filename[len('avatars/'):],)).fetchone()
+        conn.close()
+        return bool(row) and (row[0] == user_id or _is_guest(row[0]) == guest)
     row = conn.execute(
-        '''SELECT 1 FROM idea_media m
+        f'''SELECT 1 FROM idea_media m
            JOIN ideas i ON i.id = m.idea_id
            LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-           WHERE m.filename = ? AND (i.user_id = ? OR sf.id IS NOT NULL)
+           WHERE m.filename = ? AND (i.user_id = ? OR (sf.id IS NOT NULL AND {_guest_sql('i.user_id')} = ?))
            LIMIT 1''',
-        (filename, user_id),
+        (filename, user_id, guest),
     ).fetchone()
     conn.close()
     return row is not None
@@ -2845,6 +3136,45 @@ def serve_thumb(width, filename):
 
 # --- Feed API ---
 
+@app.route('/leaderboard', methods=['GET'])
+def get_leaderboard():
+    """Words written this week (Monday to Sunday, Vancouver) per person in the
+    caller's circle. Counts only, never note text. Members all appear. Guests are
+    strangers to each other, so one is listed only after sharing to the feed."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    guest = _is_guest(user_id)
+    today = datetime.now(VANCOUVER_TZ).date()
+    start = today - timedelta(days=today.weekday())
+    visible = 'AND (u.id = ? OR u.id IN (SELECT user_id FROM shared_feed))' if guest else ''
+    conn = get_conn()
+    try:
+        people = {
+            row[0]: {'username': row[1], 'avatar_url': f'/api/flask/uploads/avatars/{row[2]}' if row[2] else None,
+                     'words': 0, 'notes': 0, 'is_me': row[0] == user_id}
+            for row in conn.execute(
+                f'''SELECT u.id, u.username, u.avatar_filename FROM users u
+                    WHERE {_guest_sql('u.id')} = ?
+                      AND COALESCE((SELECT blocked FROM google_accounts WHERE user_id = u.id), 0) = 0
+                      {visible}''',
+                (guest, user_id) if guest else (guest,))
+        }
+        for author, content in conn.execute(
+                'SELECT user_id, content FROM ideas WHERE timestamp >= ? AND timestamp < ?',
+                (start.isoformat(), (start + timedelta(days=7)).isoformat())):
+            if author in people:
+                people[author]['words'] += _word_count(content)
+                people[author]['notes'] += 1
+    finally:
+        conn.close()
+    entries = sorted(people.values(), key=lambda p: (-p['words'], p['username']))
+    for i, p in enumerate(entries):
+        tied = i and p['words'] == entries[i - 1]['words']
+        p['rank'] = entries[i - 1]['rank'] if tied else i + 1
+    return jsonify({'week_start': start.isoformat(), 'entries': entries}), 200
+
+
 @app.route('/feed', methods=['GET'])
 def get_feed():
     user_id = get_user_id()
@@ -2865,8 +3195,9 @@ def get_feed():
             JOIN ideas i ON i.id = sf.idea_id
             JOIN users u ON u.id = sf.user_id
             LEFT JOIN feed_stars fs ON fs.idea_id = sf.idea_id AND fs.user_id = ?
+            WHERE ''' + _guest_sql('sf.user_id') + ''' = ?
             ORDER BY sf.shared_at DESC
-        ''', (user_id,))
+        ''', (user_id, _is_guest(user_id)))
         rows = cursor.fetchall()
 
         idea_ids = [r['idea_id'] for r in rows]
@@ -2985,8 +3316,8 @@ def get_feed_idea(idea_id):
             JOIN users u ON u.id = sf.user_id
             LEFT JOIN categories c ON i.category_id = c.id
             LEFT JOIN feed_stars fs ON fs.idea_id = sf.idea_id AND fs.user_id = ?
-            WHERE sf.idea_id = ?
-        ''', (user_id, idea_id))
+            WHERE sf.idea_id = ? AND ''' + _guest_sql('sf.user_id') + ''' = ?
+        ''', (user_id, idea_id, _is_guest(user_id)))
         row = cursor.fetchone()
 
         if not row:
@@ -3036,7 +3367,8 @@ def star_feed_post(idea_id):
         conn = get_conn()
         cursor = conn.cursor()
         # Must be a shared idea
-        cursor.execute('SELECT id FROM shared_feed WHERE idea_id = ?', (idea_id,))
+        cursor.execute('SELECT id FROM shared_feed WHERE idea_id = ? AND ' + _guest_sql('shared_feed.user_id') + ' = ?',
+                       (idea_id, _is_guest(user_id)))
         if not cursor.fetchone():
             conn.close()
             return jsonify({'error': 'Post not found in feed'}), 404
@@ -3094,9 +3426,9 @@ def get_starred_feed_posts():
             JOIN shared_feed sf ON sf.idea_id = fs.idea_id
             JOIN ideas i ON i.id = sf.idea_id
             JOIN users u ON u.id = sf.user_id
-            WHERE fs.user_id = ?
+            WHERE fs.user_id = ? AND ''' + _guest_sql('sf.user_id') + ''' = ?
             ORDER BY fs.starred_at DESC
-        ''', (user_id,))
+        ''', (user_id, _is_guest(user_id)))
         rows = cursor.fetchall()
 
         idea_ids = [r['idea_id'] for r in rows]

@@ -1,19 +1,25 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { searchIdeasText, fetchIdeas } from "@/lib/api";
 import type { Idea } from "@/lib/types";
+import { feedViewState } from "@/lib/feed-view-state";
 
 // Text results land fast enough to feel instant while typing.
 const TEXT_DEBOUNCE_MS = 150;
 
 export function useSearch() {
-  const [query, setQuery] = useState("");
-  const [tagId, setTagId] = useState<number | null>(null);
-  const [matches, setMatches] = useState<Idea[]>([]);
+  // Starts from what was last searched, so coming back from a note keeps it.
+  const [query, setQuery] = useState(() => feedViewState.search.query);
+  const [tagId, setTagId] = useState<number | null>(() => feedViewState.search.tagId);
+  const [matches, setMatches] = useState<Idea[]>(() => feedViewState.search.matches);
   const [isSearching, setIsSearching] = useState(false);
 
   // Monotonic request counters. Responses that resolve out of order are dropped
   // rather than overwriting results from a newer keystroke or tag tap.
   const textSeq = useRef(0);
+
+  useEffect(() => {
+    feedViewState.search = { query, tagId, matches };
+  }, [query, tagId, matches]);
 
   useEffect(() => {
     const q = query.trim();

@@ -90,10 +90,26 @@ Both services run as Docker containers via Docker Compose.
 
 ## Auth flow
 
-1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
+1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. The `/api/flask` and `/api/whoami` handlers verify it again themselves. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
 2. **Device token:** a second signed token kept in app storage, exchanged for fresh cookies if iOS drops them.
 3. **Internal API key:** Flask trusts the user named by the proxy only when the request also carries `INTERNAL_API_KEY`. The capture and todo endpoints used by Shortcuts (`POST /ideas`, `/upload`, `/add_note`, `/add_todo`, `/complete_todo`, `/delete_todo`, `GET /list_todos`) work without it, so keep port 6000 off the public internet.
 4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
+
+## Sign in with Google (optional)
+
+1. In Google Cloud Console, set up the Google Auth Platform (audience External, published) and create a **Web application** OAuth client.
+2. Add the redirect URI `<PUBLIC_URL>/api/auth/google/callback`.
+3. Set `PUBLIC_URL`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`, then `docker compose up -d`.
+
+Existing users sign in with their password and choose **Settings → Connect your Google account**. Accounts are matched by Google's account ID, never by email address. New accounts land on `/install`.
+
+Who can create an account:
+- Addresses listed in `GOOGLE_ALLOWED_EMAILS` (comma-separated) become **members**.
+- With `GOOGLE_SIGNUP=open`, anyone else becomes a **guest**. Guests and members never see each other's shared posts, media or avatars. Guests can't use the legacy todo endpoints and are limited to 100 MB per file (profile photos included), 500 MB of storage and 1000 changes a day; at most 10 sign up per day and `GOOGLE_MAX_GUESTS` (50) in total.
+
+Manage guests with `docker exec think_tank_api python manage_guests.py list|block <name>|unblock <name>`.
+
+Public pages (no sign-in): `/about` explains the app and its features, `/install` shows how to add it to a home screen.
 
 ## Prerequisites
 

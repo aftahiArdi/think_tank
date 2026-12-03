@@ -1,5 +1,6 @@
 "use client";
 
+import { PromptLine } from "@/components/ideas/prompt-line";
 import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { mutate as globalMutate } from "swr";
@@ -144,7 +145,7 @@ export const IdeaCard = memo(function IdeaCard({
             haptics.tap();
             onStar(idea.id, !idea.starred);
           }}
-          className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-lg"
+          className="tap absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-lg"
           style={{ color: idea.starred ? "#facc15" : "var(--muted-foreground)" }}
         >
           <Star
@@ -156,9 +157,8 @@ export const IdeaCard = memo(function IdeaCard({
       )}
 
       {(idea.prompt || idea.parent_id) && (
-        <p className="text-[11.5px] italic mb-1 line-clamp-1" style={{ color: "var(--muted-foreground)", paddingRight: onStar ? "1.5rem" : 0 }}>
-          {idea.prompt ? idea.prompt : "↩ reply to past you"}
-        </p>
+        <PromptLine prompt={idea.prompt} className="text-[11.5px] italic mb-1 line-clamp-1"
+          style={{ color: "var(--muted-foreground)", paddingRight: onStar ? "1.5rem" : 0 }} />
       )}
       {idea.content && (
         <p

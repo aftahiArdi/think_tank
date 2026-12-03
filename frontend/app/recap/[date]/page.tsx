@@ -1,5 +1,6 @@
 "use client";
 
+import { goBack } from "@/lib/go-back";
 import { use } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -150,7 +151,7 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
         }}
       >
         <button
-          onClick={() => router.back()}
+          onClick={() => goBack(router)}
           aria-label="Back"
           className="w-8 h-8 rounded-lg flex items-center justify-center"
           style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
