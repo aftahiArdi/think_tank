@@ -45,7 +45,8 @@ def record_login_failure(conn, username: str, now: float) -> None:
     with _write(conn):
         conn.execute('DELETE FROM login_failures WHERE at <= ?', (now - LOGIN_WINDOW_SECONDS,))
         if conn.execute('SELECT COUNT(*) FROM login_failures').fetchone()[0] >= MAX_FAILURE_ROWS:
-            conn.execute('DELETE FROM login_failures')
+            # Drop made-up names only: a spray must not lift a real account's lock.
+            conn.execute('DELETE FROM login_failures WHERE username NOT IN (SELECT username FROM users)')
         conn.execute('INSERT INTO login_failures (username, at) VALUES (?, ?)', (username, now))
 
 

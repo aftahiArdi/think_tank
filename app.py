@@ -118,7 +118,7 @@ DB_PATH = os.environ.get('DB_PATH', 'notes.db')
 
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)  # notify.py runs this beside live workers
     shared_state.ensure_schema(conn)
     cursor = conn.cursor()
 

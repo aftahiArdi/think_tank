@@ -14,6 +14,9 @@ def path(tmp_path):
     c = sqlite3.connect(p)
     c.execute('PRAGMA journal_mode=WAL')
     ensure_schema(c)
+    c.execute('CREATE TABLE users (username TEXT UNIQUE)')
+    c.execute("INSERT INTO users VALUES ('real')")
+    c.commit()
     c.close()
     return p
 
@@ -46,6 +49,30 @@ def test_failure_table_is_bounded(conn):
     for i in range(10050):
         record_login_failure(conn, f'u{i}', 1000.0)
     assert conn.execute('SELECT COUNT(*) FROM login_failures').fetchone()[0] <= 10000
+
+
+def test_spray_cannot_lift_a_real_accounts_lock(conn):
+    for _ in range(8):
+        record_login_failure(conn, 'real', 1000.0)
+    for i in range(10050):
+        record_login_failure(conn, f'made-up-{i}', 1001.0)
+    assert login_blocked(conn, 'real', 1002.0)
+    assert conn.execute('SELECT COUNT(*) FROM login_failures').fetchone()[0] <= 10000
+
+
+def test_init_db_waits_for_a_busy_database(monkeypatch, tmp_path):
+    import app as flask_app
+    seen = []
+    real = sqlite3.connect
+
+    def connect(*args, **kwargs):
+        seen.append(kwargs.get('timeout'))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(flask_app, 'DB_PATH', str(tmp_path / 'n.db'))
+    monkeypatch.setattr(flask_app.sqlite3, 'connect', connect)
+    flask_app.init_db()
+    assert seen and all(t == 15 for t in seen)
 
 
 def test_guest_write_cap(conn):
