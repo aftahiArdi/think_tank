@@ -79,29 +79,66 @@ try {
   await download;
   console.log("PASS: visible song stages and percentages, and attachment progress during a streamed download.");
 
-  const playlistNote = await context.request.post(origin + "/api/flask/ideas", {
-    data: { content: "https://music.youtube.com/playlist?list=OLAK5uy_syntheticAlbumExample&si=fixture" },
-  });
-  assert.equal(playlistNote.status(), 201);
-  await page.goto(origin + "/ideas/" + (await playlistNote.json()).id);
-  await page.getByRole("button", { name: "Load tracks" }).click();
-  await page.getByText("Synthetic playlist", { exact: true }).waitFor();
-  await page.getByText("First playlist track", { exact: true }).waitFor();
-  await page.getByText("Second playlist track", { exact: true }).waitFor();
-  await page.waitForFunction(() => [...document.images].some(img => img.src.includes("playlist-artwork") && img.naturalWidth > 0));
-  await page.getByRole("button", { name: "Download all MP3", exact: true }).click();
-  await page.getByRole("progressbar", { name: "Playlist download progress" }).waitFor();
-  const playlistZip = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Save all", exact: true }).click();
-  assert.match((await playlistZip).suggestedFilename(), /\.zip$/);
-  await page.goto(origin + "/");
-  await page.getByRole("button", { name: "Library", exact: true }).click();
-  await page.getByRole("tab", { name: "YouTube", exact: true }).click();
-  await page.getByRole("link", { name: "Open Synthetic playlist", exact: true }).click();
-  await page.getByRole("heading", { name: "Synthetic playlist" }).waitFor();
-  await page.getByRole("button", { name: "Play saved tracks" }).click();
-  await page.getByRole("button", { name: "Open player" }).waitFor();
-  console.log("PASS: playlist covers, Download all progress, Save all ZIP and Library playback.");
+  for (const playlist of [
+    {
+      source: "YouTube",
+      url: "https://music.youtube.com/playlist?list=OLAK5uy_syntheticAlbumExample&si=fixture",
+      title: "Synthetic playlist",
+      tracks: ["First playlist track", "Second playlist track"],
+    },
+    {
+      source: "Spotify",
+      url: "https://open.spotify.com/intl-en/playlist/CCCCCCCCCCCCCCCCCCCCCC?si=fixture",
+      title: "Synthetic Spotify playlist",
+      tracks: ["First Spotify track", "Second Spotify track"],
+    },
+  ]) {
+    const note = await context.request.post(origin + "/api/flask/ideas", {
+      data: { content: playlist.url },
+    });
+    assert.equal(note.status(), 201);
+    const { id } = await note.json();
+    await page.goto(origin + "/ideas/" + id);
+    await page.getByRole("button", { name: "Load tracks" }).click();
+    await page.getByText(playlist.title, { exact: true }).waitFor();
+    for (const title of playlist.tracks) {
+      await page.getByText(title, { exact: true }).waitFor();
+    }
+    await page.waitForFunction(() => [...document.images].some(img =>
+      img.src.includes("playlist-artwork") && !img.src.includes("&track=") && img.naturalWidth > 0));
+    if (playlist.source === "Spotify") {
+      await page.waitForFunction(() => [...document.images].some(img =>
+        img.src.includes("playlist-artwork") && img.src.includes("&track=") && img.naturalWidth > 0));
+    }
+    await page.getByRole("button", { name: "Download all MP3", exact: true }).click();
+    await page.getByRole("progressbar", { name: "Playlist download progress" }).waitFor();
+    const zip = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Save all", exact: true }).click();
+    assert.match((await zip).suggestedFilename(), /\.zip$/);
+    const status = await context.request.get(origin + "/api/flask/ideas/" + id + "/music");
+    assert.equal(status.status(), 200);
+    const { tracks } = await status.json();
+    const saved = tracks.filter(track => track.status === "ready");
+    assert.equal(saved.length, playlist.tracks.length);
+    assert(saved.every(track => track.format === "mp3"));
+    if (playlist.source === "Spotify") {
+      assert.deepEqual(saved.map(track => track.title).sort(), [...playlist.tracks].sort());
+      for (const track of saved) {
+        assert.match(track.artwork, /^\/api\/flask\/music\/cover\//);
+        const cover = await context.request.get(origin + track.artwork);
+        assert.equal(cover.status(), 200);
+        assert.equal(cover.headers()["content-type"], "image/jpeg");
+      }
+    }
+    await page.goto(origin + "/");
+    await page.getByRole("button", { name: "Library", exact: true }).click();
+    await page.getByRole("tab", { name: playlist.source, exact: true }).click();
+    await page.getByRole("link", { name: "Open " + playlist.title, exact: true }).click();
+    await page.getByRole("heading", { name: playlist.title }).waitFor();
+    await page.getByRole("button", { name: "Play saved tracks" }).click();
+    await page.getByRole("button", { name: "Open player" }).waitFor();
+    console.log(`PASS: ${playlist.source} playlist covers, MP3 download progress, Save all ZIP and Library playback.`);
+  }
 
   const legacy = await context.request.post(origin + "/api/flask/ideas", {
     data: { content: "https://youtu.be/dQw4w9WgXcQ" },

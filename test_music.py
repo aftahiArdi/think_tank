@@ -139,21 +139,40 @@ def test_playlist_must_be_in_note_and_only_listed_tracks_can_download(cl, monkey
 
 
 def test_spotify_playlist_handles_current_and_legacy_item_fields():
+    cover = "https://image-cdn-fa.spotifycdn.com/playlist-cover"
+    album_cover = "https://i.scdn.co/image/album-cover"
+
     class Spotify:
         def playlist(self, ident, fields):
-            return {"name": "Synthetic Spotify playlist"}
+            return {"name": "Synthetic Spotify playlist", "images": [{"url": cover}]}
 
         def playlist_items(self, ident, **options):
             assert options["limit"] == 50
             return {"items": [
-                {"item": {"id": SP, "name": "First track", "type": "track"}},
+                {"item": {"id": SP, "name": "First track", "type": "track",
+                          "album": {"images": [{"url": album_cover}]}}},
                 {"track": {"id": "1" * 22, "name": "Second track", "type": "track"}},
                 {"item": {"id": "2" * 22, "name": "Podcast", "type": "episode"}},
             ], "next": None}
 
     result = music_playlists.load_playlist(f"sp:{SP}", Spotify)
     assert result["title"] == "Synthetic Spotify playlist"
+    assert result["artwork"] == cover
     assert [entry["key"] for entry in result["entries"]] == [f"sp:{SP}", "sp:" + "1" * 22]
+    assert result["entries"][0]["artwork"] == album_cover
+
+
+def test_spotify_playlist_artwork_is_refreshed_from_preexisting_cache():
+    key = f"sp:{SP}"
+    with sqlite3.connect(":memory:") as conn:
+        music_playlists.ensure_schema(conn)
+        conn.execute("INSERT INTO music_playlists VALUES (?, ?, unixepoch())",
+                     (key, '{"title":"Cached Spotify playlist","entry_count":1,"artwork":null}'))
+        assert music_playlists.cached_playlist(conn, key, fresh=True) is None
+
+        artwork = "https://image-cdn-fa.spotifycdn.com/playlist-cover"
+        music_playlists.store_playlist(conn, key, {"entry_count": 1, "artwork": artwork})
+        assert music_playlists.cached_playlist(conn, key, fresh=True)["artwork"] == artwork
 
 
 def seed_playlist(size, *, previous=0):

@@ -6,9 +6,13 @@ from urllib.parse import parse_qs, urlsplit
 from links import extract_links
 
 YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'}
-ARTWORK_HOSTS = {'i.ytimg.com', 'i.scdn.co', 'mosaic.scdn.co', 'lh3.googleusercontent.com'}
+ARTWORK_HOSTS = {
+    'i.ytimg.com', 'lh3.googleusercontent.com',
+    'i.scdn.co', 'mosaic.scdn.co', 'image-cdn-fa.spotifycdn.com',
+}
 TRACK_LIMIT = 100
 CACHE_SECONDS = 3600
+SPOTIFY_ARTWORK_VERSION = 1
 
 
 def playlist_keys(content):
@@ -49,10 +53,19 @@ def cached_playlist(conn, key, fresh=False):
         (key, int(fresh), CACHE_SECONDS),
     ).fetchone()
     data = json.loads(row[0]) if row else None
-    return None if fresh and data is not None and 'entry_count' not in data else data
+    if not fresh or data is None:
+        return data
+    if 'entry_count' not in data:
+        return None
+    # Old Spotify entries may have dropped a cover from Spotify's newer CDN.
+    if key.startswith(('sp:', 'sp-album:')) and data.get('artwork_version') != SPOTIFY_ARTWORK_VERSION:
+        return None
+    return data
 
 
 def store_playlist(conn, key, payload):
+    if key.startswith(('sp:', 'sp-album:')):
+        payload = {**payload, 'artwork_version': SPOTIFY_ARTWORK_VERSION}
     conn.execute(
         "INSERT INTO music_playlists VALUES (?, ?, unixepoch()) "
         "ON CONFLICT(playlist) DO UPDATE SET payload = excluded.payload, loaded_at = excluded.loaded_at",
