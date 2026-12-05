@@ -20,6 +20,8 @@ export interface CapturePayload {
   capturedAt: string;
   /** Reply to an older note ("reply to past you"). */
   parentId?: number;
+  /** A reply written in an idea's thread: kept inside that idea, not the feed. */
+  thread?: boolean;
   /** The reflection prompt this capture answers. */
   prompt?: string;
 }
@@ -214,6 +216,7 @@ async function send(entry: CaptureEntry): Promise<SendResult> {
   }
   if (p.tags.length > 0) body.tag_ids = p.tags.map((t) => t.id);
   if (p.parentId) body.parent_id = p.parentId;
+  if (p.thread) body.thread = true;
   if (p.prompt) body.prompt = p.prompt;
 
   const controller = new AbortController();

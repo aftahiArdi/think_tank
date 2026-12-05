@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { X, Star, Video, Mic } from "lucide-react";
+import { X, Star, Video, Mic, Music2, FileText } from "lucide-react";
+import { displayName, isVoiceMemo, mediaName, trackInfo } from "@/lib/media";
 import { AvatarCircle } from "./avatar-circle";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
@@ -30,6 +31,7 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
   const images = post.media.filter((m) => m.media_type === "image" || m.media_type === "sketch");
   const videos = post.media.filter((m) => m.media_type === "video");
   const audios = post.media.filter((m) => m.media_type === "audio");
+  const files = post.media.filter((m) => m.media_type === "file");
 
   const handleStarToggle = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -134,7 +136,7 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
         )}
 
         {/* Video / audio chips */}
-        {(videos.length > 0 || audios.length > 0) && (
+        {(videos.length > 0 || audios.length > 0 || files.length > 0) && (
           <div className="flex gap-2 flex-wrap">
             {videos.map((m) => (
               <div key={m.id} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs"
@@ -145,7 +147,14 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
             {audios.map((m) => (
               <div key={m.id} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs"
                 style={{ backgroundColor: "var(--muted)", color: "var(--muted-foreground)" }}>
-                <Mic size={13} aria-hidden /> Voice memo
+                {isVoiceMemo(m) ? <><Mic size={13} aria-hidden /> Voice memo</>
+                  : <><Music2 size={13} aria-hidden /> <span className="truncate max-w-[180px]">{trackInfo(mediaName(m)).title || "Audio"}</span></>}
+              </div>
+            ))}
+            {files.map((m) => (
+              <div key={m.id} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs"
+                style={{ backgroundColor: "var(--muted)", color: "var(--muted-foreground)" }}>
+                <FileText size={13} aria-hidden /> <span className="truncate max-w-[180px]">{displayName(mediaName(m)) || "File"}</span>
               </div>
             ))}
           </div>

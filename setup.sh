@@ -15,9 +15,8 @@ else
 fi
 
 # DB + uploads
-touch notes.db
-mkdir -p uploads
-echo "✓ notes.db and uploads/ ready"
+mkdir -p data uploads
+echo "✓ data/ and uploads/ ready"
 
 # Build + start
 echo "Building and starting containers..."

@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 # -------------------- CONFIG --------------------
 load_dotenv()
 
-DB_PATH = "/home/ardi/think_tank/notes.db"
+DB_PATH = "/home/ardi/Projects/think_tank/data/notes.db"
 VANCOUVER_TZ = pytz.timezone("America/Vancouver")
 
 SENDER_EMAIL = os.environ.get("MAIL_USERNAME")

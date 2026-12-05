@@ -36,7 +36,7 @@ function computeDayStats(ideas: Idea[]): DayStats {
       }
     } else if (i.media_type === "text") {
       s.text++;
-    } else {
+    } else if (i.media_type !== "file") { // documents have no tile here
       s[i.media_type]++;
     }
   }

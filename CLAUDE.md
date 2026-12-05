@@ -181,8 +181,22 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 - **Documents**: PDF, Markdown, text, Office/iWork, CSV, JSON, EPUB, ZIP and 7z (`DOCUMENT_EXTS` in `app.py` and `frontend/lib/media.ts`, kept in sync) are stored with `media_type = 'file'`. They are only ever served as downloads (`Content-Disposition: attachment`, `application/octet-stream`, `nosniff`), never rendered in the app.
 - **Save to device**: `lib/save-to-device.ts` uses the share sheet (`navigator.share({files})`) on iPhone ("Save to Files" / "Save Image"), or a normal download elsewhere. Every photo, video, song and file has a Save button; notes with more than one attachment also get "Save all".
 - **Uploads keep full quality**: photos and videos are uploaded byte for byte (the server makes the 240/1080 px thumbnails the feed shows). Only a video over the 500 MB upload limit is shrunk on the phone (`COMPRESS_OVER` in `lib/utils/video.ts`). HEIC is still converted to JPEG for display, with the original HEIC kept on disk next to it. Profile photos are still shrunk.
+- **Covers and colours**: at download, `music.py` copies the cover (YouTube maxres/hq thumbnail with letterbox bars trimmed, or the Spotify cover) into `uploads/.covers/<song filename>.jpg` as a 600 px square, and stores its 4 main colours in `music_jobs.palette`. Served by `GET /music/cover/<song filename>` with the song's own access rule, so the app never loads covers from Google or Spotify. Older songs are backfilled the first time their note's music is listed. The full player's backdrop (`Ambient` in `player-bar.tsx`, `.tt-glow` in `globals.css`) is those colours as radial-gradient layers moved only by `transform`, so the GPU composites them and nothing is re-blurred per frame; they stay still under Reduce Motion. Songs without a cover use colours from their title.
+- **Swipe-to-close** (full player): follows the finger once per frame, closes past 25% of the screen or on a downward flick (> 0.3 px/ms over the last 100 ms), and settles on `pointercancel` (iOS cancels touches it decides are scrolls; `touch-action: none` makes that rare).
 - Helpers in `frontend/lib/media.ts` have tests: `cd frontend && npm run test:media`.
 - Rollback images: `think_tank-flask:pre-music-20261204` and `think_tank-nextjs:pre-music-20261204`. Database backup: `notes.db.bak-20261204-pre-music`.
+
+## Search: Links filter, and theme fonts
+
+- `links.py` is the one rule for "this note has a link", mirroring the frontend's `URL_REGEX` in `idea-card.tsx` (lowercase http(s) only, trailing punctuation trimmed): `extract_links`, `has_link`, `link_kind` (youtube / spotify / link, exact hosts) and `link_sql(alias)` (a parameter-free GLOB fragment). Used by Search and the Library tab (`library.py`). Tests: `test_links.py`, `test_links_filter.py`.
+- `GET /ideas?links=1` and `GET /ideas/search?...&links=1` return only notes with links; combinable with `q` and `tag_id`; thread replies are included, as with tags. Search shows a Links chip at the start of the tag row (`components/search/links-chip.tsx`, `leading` prop on `TagChips`); browsing pages newest-first with "Show more".
+- Period fonts for newer themes, in `app/themes-artists.css` (files in `public/themes/fonts/`, OFL, listed in `public/themes/LICENSES.md`): Goudy Bookletter 1911 (Marigold, Willow), Fraktur headings + EB Garamond (Dürer's Sky), Old Standard (Haeckel), Selawik (Aero, Aero Pool), Cabin Sketch headings (Blackboard). Lilies and Retroism keep theirs on purpose.
+- Player state lives on `globalThis.__ttPlayer` (`lib/player.ts`), so if a deploy leaves an open app running two copies of the module, the bar and the song still share one player.
+
+## Upload and page security
+
+- Photos, video and audio must have an extension listed in `MEDIA_TYPES` (`app.py`) for their kind; SVG, HTML and scripts are refused. `_send_upload` serves media with the type from that table, never the uploader's or one guessed from the name; anything else (including older files) goes out as an `application/octet-stream` attachment. `/uploads/*` responses also carry `nosniff` and a sandbox CSP. Tests: `test_upload_types.py`.
+- `next.config.ts` sends `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, HSTS, a narrow `Permissions-Policy` and COOP on every response, and hides `X-Powered-By`. There is no page-wide Content-Security-Policy (it would clash with the uploads' sandbox CSP, and Next's inline scripts would need nonces).
 
 ## Offline capture (outbox)
 

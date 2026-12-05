@@ -11,7 +11,7 @@ export function MoodButton({ onClick }: MoodButtonProps) {
     <button
       onClick={onClick}
       aria-label="Log mood"
-      className="w-8 h-8 rounded-lg flex items-center justify-center"
+      className="tap tt-key w-9 h-9 rounded-[10px] flex items-center justify-center"
       style={{
         backgroundColor: "var(--card)",
         border: "1px solid var(--border)",

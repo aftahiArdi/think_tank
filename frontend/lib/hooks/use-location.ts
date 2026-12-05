@@ -72,6 +72,40 @@ async function requestFix(): Promise<LocationFix | null> {
   });
 }
 
+/** The cached fix if it is recent enough, without asking the GPS for anything. */
+export function latestFix(): LocationFix | null {
+  if (!isAutoLocationEnabled()) return null;
+  if (cachedFix && Date.now() - cachedFix.capturedAt < MAX_AGE_MS) return cachedFix;
+  return null;
+}
+
+/** A recent fix, asking for one if needed. Null if location is off, refused or
+ *  unavailable. Concurrent callers share one GPS request. */
+export async function fetchFix(onRequest?: () => void): Promise<LocationFix | null> {
+  if (!isAutoLocationEnabled()) return null;
+  if (typeof navigator === "undefined" || !navigator.geolocation) return null;
+
+  // Honor "denied" permission without triggering a request.
+  try {
+    const perms = await navigator.permissions?.query({
+      name: "geolocation" as PermissionName,
+    });
+    if (perms?.state === "denied") return null;
+  } catch {
+    // permissions API missing (older Safari) — fall through and try anyway
+  }
+
+  const ready = latestFix();
+  if (ready) return ready;
+  if (!inflight) {
+    inflight = requestFix().finally(() => {
+      inflight = null;
+    });
+  }
+  onRequest?.();
+  return inflight;
+}
+
 export function useLocation() {
   const [status, setStatus] = useState<LocationStatus>("idle");
   const mountedRef = useRef(true);

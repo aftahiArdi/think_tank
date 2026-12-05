@@ -41,7 +41,7 @@ const MEDIA_FILTERS: { key: MediaFilter; label: string; icon: typeof Sparkles }[
   { key: "image",  label: "Photo",  icon: ImageIcon },
   { key: "sketch", label: "Sketch", icon: PenLine },
   { key: "video",  label: "Video",  icon: Video },
-  { key: "audio",  label: "Voice",  icon: Mic },
+  { key: "audio",  label: "Audio",  icon: Mic },
 ];
 
 // Threshold lowered from 80 → 55: less wrist travel to trigger a refresh,
@@ -381,12 +381,12 @@ export function IdeaFeed({
 
       {/* Row 1: Today / All toggle */}
       <div
-        className="flex rounded-xl p-0.5 mb-2"
+        className="tt-well flex rounded-xl p-0.5 mb-2"
         style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
       >
         <button
           onClick={() => selectMode("today")}
-          className="flex-1 py-2 rounded-lg text-xs font-semibold"
+          className={`flex-1 py-2 rounded-lg text-xs font-semibold ${viewMode === "today" ? "tt-thumb" : ""}`}
           style={{
             backgroundColor: viewMode === "today" ? "var(--foreground)" : "transparent",
             color: viewMode === "today" ? "var(--background)" : "var(--muted-foreground)",
@@ -396,7 +396,7 @@ export function IdeaFeed({
         </button>
         <button
           onClick={() => selectMode("all")}
-          className="flex-1 py-2 rounded-lg text-xs font-semibold"
+          className={`flex-1 py-2 rounded-lg text-xs font-semibold ${viewMode === "all" ? "tt-thumb" : ""}`}
           style={{
             backgroundColor: viewMode === "all" ? "var(--foreground)" : "transparent",
             color: viewMode === "all" ? "var(--background)" : "var(--muted-foreground)",
@@ -408,7 +408,7 @@ export function IdeaFeed({
           onClick={() => selectMode("starred")}
           aria-label="Starred"
           aria-pressed={viewMode === "starred"}
-          className="py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap"
+          className={`py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${viewMode === "starred" ? "tt-thumb" : ""}`}
           style={{
             flex: viewMode === "starred" ? "1 1 0%" : "0 0 auto",
             backgroundColor: viewMode === "starred" ? "var(--foreground)" : "transparent",
@@ -428,7 +428,7 @@ export function IdeaFeed({
             onRangePickerOpen?.();
           }}
           aria-label="Pick a date range"
-          className="py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap"
+          className={`py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${viewMode === "range" ? "tt-thumb" : ""}`}
           style={{
             flex: range ? "1 1 0%" : "0 0 auto",
             backgroundColor: viewMode === "range" ? "var(--foreground)" : "transparent",
@@ -444,7 +444,7 @@ export function IdeaFeed({
 
       {/* Row 2: Media type filters */}
       <div
-        className="flex rounded-xl p-0.5 mb-3"
+        className="tt-well flex rounded-xl p-0.5 mb-3"
         style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
       >
         {MEDIA_FILTERS.map(({ key, label, icon: Icon }) => (
@@ -455,7 +455,7 @@ export function IdeaFeed({
               setMediaFilter(key);
             }}
             aria-pressed={mediaFilter === key}
-            className="flex-1 flex flex-col items-center gap-1 py-2 rounded-lg transition-colors duration-150"
+            className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-lg transition-colors duration-150 ${mediaFilter === key ? "tt-thumb" : ""}`}
             style={{
               backgroundColor: mediaFilter === key ? "var(--foreground)" : "transparent",
               color: mediaFilter === key ? "var(--background)" : "var(--muted-foreground)",

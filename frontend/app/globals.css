@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "./themes.css";
+@import "./themes-diinki.css";
+@import "./themes-artists.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -320,8 +323,8 @@
     max-width: 560px;
     padding: 32px 32px 20px;
     border-radius: 28px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--foreground) 6%, transparent), color-mix(in srgb, var(--foreground) 2%, transparent));
+    border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
     box-shadow: 0 40px 120px -40px rgba(0, 0, 0, 0.85);
   }
 }
@@ -434,30 +437,30 @@ input {
   z-index: 300;
   pointer-events: none;
   background: #0a0a0a;
-  animation: tt-intro-out 0.34s cubic-bezier(0.4, 0, 0.2, 1) 0.3s forwards;
+  animation: tt-intro-out 0.4s cubic-bezier(0.4, 0, 0.2, 1) 0.95s forwards;
 }
 #tt-intro img {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: calc(50% - var(--tt-status, 0px) / 2);
   width: 112px;
   height: 112px;
   margin: -56px 0 0 -56px;
   border-radius: 26px;
-  animation: tt-intro-icon 0.64s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  animation: tt-intro-icon 1.35s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 #tt-intro p {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(50% + 76px);
+  top: calc(50% + 76px - var(--tt-status, 0px) / 2);
   text-align: center;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #fafafa;
   opacity: 0;
-  animation: tt-intro-name 0.3s ease-out 0.06s forwards;
+  animation: tt-intro-name 0.45s ease-out 0.15s forwards;
 }
 html.tt-no-intro #tt-intro { display: none; }
 @keyframes tt-intro-out { to { opacity: 0; visibility: hidden; } }
@@ -484,3 +487,79 @@ html.tt-no-intro #tt-intro { display: none; }
 @media (prefers-reduced-transparency: reduce) {
   .tt-glass { background: var(--background); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* Depth, borrowed from the clarity of older desktop design and kept quiet:
+   light falls from above, so controls that can be pressed are lit on their top
+   edge, selected pieces sit raised, and the tracks they slide in are recessed. */
+[data-theme="minimal-dark"] {
+  --muted-foreground: #a3a3a3;
+  --border: #242424;
+}
+[data-theme="minimal-dark"] .tt-card {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.028), transparent 42%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.6), 0 6px 16px -10px rgba(0, 0, 0, 0.9);
+}
+[data-theme="minimal-dark"] .tt-key {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.01));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+[data-theme="minimal-dark"] .tt-key:active {
+  background-image: none;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7);
+}
+[data-theme="minimal-dark"] .tt-well {
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.75), 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+[data-theme="minimal-dark"] .tt-thumb {
+  background-image: linear-gradient(180deg, #ffffff, #dedede);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+/* Nothing smaller than 11px. */
+.text-\[9px\], .text-\[10px\] { font-size: 11px; }
+.text-\[10\.5px\] { font-size: 11.5px; }
+/* The tab bar keeps its original 9px: larger labels push it off narrow phones. */
+nav .text-\[9px\] { font-size: 9px; }
+
+/* Installed on an iPhone: a solid header with no blur, so iOS extends its colour
+   into the status bar instead of hazing the top of the screen. */
+html.tt-ios-app { --tt-header-bg: var(--background); }
+html.tt-ios-app .tt-header { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* A bottom sheet that slides up from the edge and back down, with its dimmer. */
+.tt-rise { animation: tt-rise 0.38s cubic-bezier(0.32, 0.72, 0, 1) backwards; }
+.tt-rise[data-closing] { animation: tt-sink 0.26s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+.tt-scrim { animation: tt-scrim 0.3s ease-out backwards; }
+.tt-scrim[data-closing] { animation: tt-scrim 0.26s ease-in reverse forwards; pointer-events: none; }
+@keyframes tt-rise { from { transform: translateY(100%); } }
+@keyframes tt-sink { to { transform: translateY(100%); } }
+@keyframes tt-scrim { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .tt-rise, .tt-scrim { animation-duration: 0.01s; }
+}
+/* Older themes with gradient headers need a solid colour underneath too. */
+html.tt-ios-app:root[data-theme="snow-leopard"] .tt-header { background-color: #585b60 !important; }
+html.tt-ios-app:root[data-theme="ios-6"] .tt-header { background-color: #56585c !important; }
+html.tt-ios-app:root[data-theme="lookout"] .tt-header { background-color: #4a2430 !important; }
+
+/* Room at the end of every page while the music bar is showing (see player-bar.tsx). */
+html.tt-has-player body { padding-bottom: 76px; }
+
+/* Now-playing bars on a song's cover. */
+.tt-eq span { width: 3px; border-radius: 1px; background: currentColor; animation: tt-eq 0.9s ease-in-out infinite; }
+.tt-eq span:nth-child(2) { animation-delay: -0.3s; }
+.tt-eq span:nth-child(3) { animation-delay: -0.6s; }
+@keyframes tt-eq { 0%, 100% { height: 30%; } 50% { height: 100%; } }
+@media (prefers-reduced-motion: reduce) { .tt-eq span { animation: none; height: 60%; } }
+
+/* Music player backdrop: song-coloured glows drifting behind the glass. Only
+   transform animates, on layers painted once, so it costs the GPU very little. */
+.tt-glow { position: absolute; width: 95vmax; height: 95vmax; border-radius: 50%; opacity: 0.9; will-change: transform; }
+.tt-glow-0 { left: -35vmax; top: -30vmax; animation: tt-drift-0 23s ease-in-out infinite alternate; }
+.tt-glow-1 { right: -40vmax; top: -10vmax; animation: tt-drift-1 29s ease-in-out infinite alternate; }
+.tt-glow-2 { left: -30vmax; bottom: -45vmax; animation: tt-drift-2 31s ease-in-out infinite alternate; }
+.tt-glow-3 { right: -35vmax; bottom: -35vmax; opacity: 0.7; animation: tt-drift-3 37s ease-in-out infinite alternate; }
+@keyframes tt-drift-0 { to { transform: translate3d(18vmax, 22vmax, 0) scale(1.15); } }
+@keyframes tt-drift-1 { to { transform: translate3d(-22vmax, 16vmax, 0) scale(0.9); } }
+@keyframes tt-drift-2 { to { transform: translate3d(20vmax, -18vmax, 0) scale(1.1); } }
+@keyframes tt-drift-3 { to { transform: translate3d(-16vmax, -24vmax, 0) scale(1.2); } }
+@media (prefers-reduced-motion: reduce) { .tt-glow { animation: none; } }

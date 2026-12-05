@@ -2,8 +2,9 @@
 // hardware (WebCodecs, via mediabunny). Anything it can't do safely returns the
 // original file: a large upload is better than a damaged or missing video.
 
-/** Smaller files upload as they are. */
-export const COMPRESS_OVER = 15 * 1024 * 1024;
+/** Videos are uploaded untouched at full quality; only one over the server's
+ *  500 MB upload limit is shrunk, since it would otherwise be refused. */
+export const COMPRESS_OVER = 500 * 1024 * 1024;
 const LONG_SIDE = 1920;
 const VIDEO_BITRATE = 5_000_000;
 /** Keep the result only if it saves at least a quarter. */

@@ -1,0 +1,359 @@
+"""YouTube Music downloads attached to a note, and non-media file attachments."""
+import io
+import os
+import sqlite3
+import time
+
+import pytest
+
+import app as flask_app
+import music
+from test_google_auth import cl as base_cl, ident, SERVER  # noqa: F401
+
+VID = "dQw4w9WgXcQ"
+KEY = f"yt:{VID}"
+SP = "4cOdK2wGLETKBW3PvgPWqT"
+LINK = f"https://music.youtube.com/watch?v={VID}&si=abc"
+ME = {"X-Think-Tank-User": "me"}
+
+
+def sql(q, args=()):
+    conn = sqlite3.connect("notes.db")
+    rows = conn.execute(q, args).fetchall()
+    conn.commit()
+    conn.close()
+    return rows
+
+
+@pytest.fixture
+def cl(base_cl, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MUSIC_USERS", "me")
+    # Production runs from /app, which is also where Flask resolves uploads/.
+    monkeypatch.setattr(flask_app.app, "root_path", os.getcwd())
+    # Covers come from the network in production; tests never reach it.
+    monkeypatch.setattr(music, "_download_image", lambda url: None)
+    sql("INSERT INTO ideas (id, content, timestamp, user_id) VALUES (50, ?, '2026-01-01 10:00:00', 1)",
+        (f"listen {LINK}",))
+    return base_cl
+
+
+def fake_fetch(key, folder, progress):
+    progress(0.5)
+    path = os.path.join(folder, "x.m4a")
+    with open(path, "wb") as f:
+        f.write(b"audio-bytes")
+    return {"path": path, "title": "Song: Name / Live", "artist": "The Band",
+            "artwork": "https://i.ytimg.com/vi/x/hqdefault.jpg"}
+
+
+def wait(cl, status):
+    for _ in range(200):
+        track = cl.get("/ideas/50/music", headers=ME).get_json()["tracks"][0]
+        if track["status"] == status:
+            return track
+        time.sleep(0.02)
+    raise AssertionError(f"never became {status}: {track}")
+
+
+@pytest.mark.parametrize("text,ids", [
+    (f"a {LINK} b", [VID]),
+    (f"https://music.youtube.com/watch?si=1&v={VID}", [VID]),
+    (f"{LINK} {LINK}", [VID]),
+    (f"https://www.youtube.com/watch?v={VID}", [VID]),
+    (f"https://youtube.com/watch?v={VID}&t=42s", [VID]),
+    (f"https://m.youtube.com/watch?v={VID}", [VID]),
+    (f"https://youtu.be/{VID}", [VID]),
+    (f"https://youtu.be/{VID}?si=abc", [VID]),
+    (f"https://www.youtube.com/watch?v={VID} and {LINK}", [VID]),
+    (f"https://music.youtube.com.evil.com/watch?v={VID}", []),
+    (f"https://evil.com/?u=https://youtu.be.evil.com/{VID}", []),
+    (f"https://youtu.be/{VID}EXTRA", []),
+    (f"https://music.youtube.com/watch?v={VID}EXTRA", []),
+    ("https://music.youtube.com/playlist?list=PL123", []),
+    ("https://www.youtube.com/@somechannel", []),
+])
+def test_youtube_and_youtube_music_video_links_count(text, ids):
+    assert music.track_keys(text) == [f"yt:{i}" for i in ids]
+
+
+@pytest.mark.parametrize("text,ids", [
+    (f"https://open.spotify.com/track/{SP}?si=x", [SP]),
+    (f"https://open.spotify.com/intl-de/track/{SP}", [SP]),
+    (f"https://open.spotify.com/album/{SP}", []),
+    (f"https://open.spotify.com.evil.com/track/{SP}", []),
+])
+def test_spotify_track_links_count(text, ids):
+    assert music.track_keys(text) == [f"sp:{i}" for i in ids]
+
+
+def test_both_kinds_in_one_note_keep_their_order():
+    assert music.track_keys(f"https://open.spotify.com/track/{SP} then {LINK}") == [f"sp:{SP}", KEY]
+
+
+def test_download_attaches_an_m4a_to_the_note(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    first = cl.get("/ideas/50/music", headers=ME).get_json()
+    assert first["enabled"] is True and first["tracks"][0]["status"] == "idle"
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 202
+    track = wait(cl, "ready")
+    name = f"me/50_The_Band_-_Song__Name___Live.yt-{VID}.m4a"
+    assert track["url"] == f"/api/flask/uploads/{name}"
+    assert (track["title"], track["artist"], track["key"]) == ("Song: Name / Live", "The Band", KEY)
+    assert track["artwork"] == None  # no cover in tests; never a remote URL
+    assert sql("SELECT filename, media_type, file_size FROM idea_media") == [(name, "audio", 11)]
+    assert sql("SELECT media_type, has_media FROM ideas WHERE id = 50") == [("audio", 1)]
+    served = cl.get(f"/uploads/{name}", headers=ME)
+    assert served.mimetype == "audio/mp4" and served.data == b"audio-bytes"
+    part = cl.get(f"/uploads/{name}", headers={**ME, "Range": "bytes=0-4"})
+    assert part.status_code == 206 and part.data == b"audio"
+
+
+def test_a_second_tap_does_not_download_twice(cl, monkeypatch):
+    calls = []
+
+    def slow(key, folder, progress):
+        calls.append(key)
+        time.sleep(0.2)
+        return fake_fetch(key, folder, progress)
+
+    monkeypatch.setattr(music, "_fetch", slow)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    wait(cl, "ready")
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 200
+    assert calls == [KEY]
+    assert sql("SELECT COUNT(*) FROM idea_media") == [(1,)]
+
+
+def test_failure_is_reported_and_can_be_retried(cl, monkeypatch):
+    def boom(*_):
+        raise RuntimeError("ERROR: secret /app/path detail")
+
+    monkeypatch.setattr(music, "_fetch", boom)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    track = wait(cl, "error")
+    assert track["error"] and "/app/path" not in track["error"]
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    wait(cl, "ready")
+
+
+def test_note_deleted_mid_download_leaves_nothing_behind(cl, monkeypatch):
+    def deleting(key, folder, progress):
+        sql("DELETE FROM ideas WHERE id = 50")
+        return fake_fetch(key, folder, progress)
+
+    monkeypatch.setattr(music, "_fetch", deleting)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    for _ in range(200):
+        if not sql("SELECT 1 FROM music_jobs WHERE status = 'downloading'"):
+            break
+        time.sleep(0.02)
+    assert sql("SELECT COUNT(*) FROM idea_media") == [(0,)]
+    assert [f for _, _, files in os.walk("uploads") for f in files] == []
+
+
+def test_only_listed_users_can_download(cl, monkeypatch):
+    monkeypatch.setenv("MUSIC_USERS", "someoneelse")
+    assert cl.get("/ideas/50/music", headers=ME).get_json() == {"enabled": False, "tracks": []}
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 403
+
+
+def test_cannot_download_a_link_that_is_not_in_the_note(cl):
+    assert cl.post("/ideas/50/music", json={"key": "yt:aaaaaaaaaaa"}, headers=ME).status_code == 400
+    assert cl.post("/ideas/999/music", json={"key": KEY}, headers=ME).status_code == 404
+
+
+def upload(cl, filename, content_type, data=b"hello"):
+    return cl.post("/upload", data={"idea_id": "50", "file": (io.BytesIO(data), filename, content_type)},
+                   content_type="multipart/form-data", headers=ME)
+
+
+@pytest.mark.parametrize("filename,content_type", [
+    ("paper.pdf", "application/pdf"), ("notes.md", ""), ("data.csv", "text/csv"),
+    ("a.docx", "application/octet-stream"), ("stems.zip", "application/zip"),
+    ("trick.pdf", "image/svg+xml"),
+])
+def test_documents_are_stored_and_only_ever_downloaded(cl, filename, content_type):
+    res = upload(cl, filename, content_type)
+    assert res.status_code == 201, res.get_json()
+    assert sql("SELECT media_type FROM idea_media") == [("file",)]
+    name = res.get_json()["filename"]
+    for path in (f"/uploads/{name}", f"/uploads/thumb/240/{name}"):
+        served = cl.get(path, headers=ME)
+        assert served.headers["Content-Disposition"].startswith("attachment")
+        assert filename in served.headers["Content-Disposition"]
+        assert served.mimetype == "application/octet-stream"
+        assert served.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize("filename", ["x.html", "x.js", "x.exe", "x.sh", "noextension"])
+def test_other_file_types_are_still_refused(cl, filename):
+    assert upload(cl, filename, "application/octet-stream").status_code == 400
+
+
+@pytest.mark.parametrize("filename,mime", [("a.m4a", "audio/mp4"), ("a.mp3", "audio/mpeg"),
+                                            ("a.flac", "audio/flac"), ("a.wav", "audio/wav")])
+def test_music_uploads_without_a_type_are_audio(cl, filename, mime):
+    res = upload(cl, filename, "")
+    assert res.status_code == 201, res.get_json()
+    assert sql("SELECT media_type FROM idea_media") == [("audio",)]
+    assert cl.get(f"/uploads/{res.get_json()['filename']}", headers=ME).mimetype == mime
+
+
+def test_job_state_lives_in_the_database_not_one_process(cl, monkeypatch):
+    """Another worker process (or a restart) must see a download in progress."""
+    started = []
+    monkeypatch.setattr(music, "_fetch", lambda *a: started.append(a) or time.sleep(0.3) or fake_fetch(*a))
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    assert sql("SELECT status FROM music_jobs WHERE idea_id = 50 AND track = ?", (KEY,)) == [("downloading",)]
+    wait(cl, "ready")
+    assert len(started) == 1
+
+
+def test_a_download_orphaned_by_a_crash_can_be_restarted(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    cl.get("/ideas/50/music", headers=ME)  # creates the table
+    sql("INSERT INTO music_jobs (idea_id, track, status, progress, updated_at) "
+        "VALUES (50, ?, 'downloading', 0.4, '2000-01-01 00:00:00')", (KEY,))
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 202
+    wait(cl, "ready")
+
+
+def test_spotify_link_downloads_too(cl, monkeypatch):
+    sql("UPDATE ideas SET content = ? WHERE id = 50", (f"https://open.spotify.com/track/{SP}",))
+    seen = []
+    monkeypatch.setattr(music, "_fetch", lambda k, *a: seen.append(k) or fake_fetch(k, *a))
+    assert cl.post("/ideas/50/music", json={"key": f"sp:{SP}"}, headers=ME).status_code == 202
+    track = wait(cl, "ready")
+    assert seen == [f"sp:{SP}"] and track["url"].endswith(f".sp-{SP}.m4a")
+
+
+def test_fifteen_songs_a_day_per_person(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    ids = [f"{n:011d}" for n in range(16)]
+    sql("UPDATE ideas SET content = ? WHERE id = 50",
+        (" ".join(f"https://music.youtube.com/watch?v={i}" for i in ids),))
+    for i in ids[:15]:
+        assert cl.post("/ideas/50/music", json={"key": f"yt:{i}"}, headers=ME).status_code == 202
+    res = cl.post("/ideas/50/music", json={"key": f"yt:{ids[15]}"}, headers=ME)
+    assert res.status_code == 429 and "15" in res.get_json()["error"]
+    status = cl.get("/ideas/50/music", headers=ME).get_json()
+    assert status["left_today"] == 0
+
+
+def test_failed_downloads_do_not_use_up_the_daily_limit(cl, monkeypatch):
+    def boom(*_):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(music, "_fetch", boom)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    wait(cl, "error")
+    assert cl.get("/ideas/50/music", headers=ME).get_json()["left_today"] == 15
+
+
+def test_songs_over_500_mb_are_skipped_with_a_clear_message(cl, monkeypatch):
+    def huge(key, folder, progress):
+        raise music.TooLarge()
+    monkeypatch.setattr(music, "_fetch", huge)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    track = wait(cl, "error")
+    assert "500 MB" in track["error"]
+    assert sql("SELECT COUNT(*) FROM idea_media WHERE idea_id = 50")[0][0] == 0
+    assert cl.get("/ideas/50/music", headers=ME).get_json()["left_today"] == 15
+
+
+def test_download_asks_youtube_to_stop_at_500_mb(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen.update(opts)
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def extract_info(self, url, download):
+            seen["url"] = url
+            return {"filesize": 600 * 1024 * 1024}
+
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=FakeYDL))
+    with pytest.raises(music.TooLarge):
+        music._download_audio(VID, str(tmp_path), lambda p: None)
+    assert seen["max_filesize"] == 500 * 1024 * 1024
+    assert seen["url"] == f"https://www.youtube.com/watch?v={VID}"
+
+
+def test_uploaded_audio_is_stored_byte_for_byte(cl):
+    data = os.urandom(300_000) + b"RIFF-not-really"
+    r = upload(cl, "final master.wav", "audio/wav", data)
+    assert r.status_code == 201, r.get_json()
+    served = cl.get(r.get_json()["url"].replace("/api/flask", ""), headers=ME)
+    assert served.status_code == 200 and served.data == data
+
+
+def _jpeg(w, h, fill, bars=0):
+    import io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (w, h), (0, 0, 0))
+    ImageDraw.Draw(im).rectangle((0, bars, w - 1, h - 1 - bars), fill=fill)
+    out = io.BytesIO()
+    im.save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_cover_is_squared_without_letterbox_bars_and_gives_its_colours():
+    from PIL import Image
+    import io
+    jpeg, palette = music._square_cover(_jpeg(480, 360, (200, 30, 40), bars=45))
+    im = Image.open(io.BytesIO(jpeg))
+    assert im.size == (600, 600)
+    assert max(im.getpixel((5, 5))) > 150 and max(im.getpixel((595, 595))) > 150  # no black bars left
+    assert palette and palette[0].startswith("#c")  # red first, not black
+
+
+def test_covers_only_come_from_known_hosts_over_https(monkeypatch):
+    monkeypatch.undo()  # the real _download_image
+    for url in ["http://i.ytimg.com/vi/x/hqdefault.jpg", "https://evil.com/a.jpg",
+                "https://i.ytimg.com.evil.com/a.jpg", "file:///etc/passwd", "", None]:
+        assert music._download_image(url) is None
+
+
+def test_downloaded_song_gets_a_local_cover_and_colours(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    monkeypatch.setattr(music, "_download_image", lambda url: _jpeg(640, 640, (20, 90, 200)))
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    track = wait(cl, "ready")
+    assert track["artwork"].startswith("/api/flask/music/cover/me/50_")
+    assert track["palette"] and track["palette"][0].startswith("#")
+    cover = cl.get(track["artwork"].replace("/api/flask", ""), headers=ME)
+    assert cover.status_code == 200 and cover.mimetype == "image/jpeg"
+    assert cover.headers["X-Content-Type-Options"] == "nosniff"
+    # Anyone the note isn't shared with gets nothing.
+    assert cl.get(track["artwork"].replace("/api/flask", "")).status_code == 404
+    assert cl.get(track["artwork"].replace("/api/flask", ""), headers={"X-Think-Tank-User": "nobody"}).status_code == 404
+
+
+def test_song_without_a_cover_never_points_at_a_remote_image(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    track = wait(cl, "ready")
+    assert track["artwork"] is None and track["palette"] is None
+
+
+def test_cover_route_cannot_escape_the_covers_folder(cl):
+    for path in ["/music/cover/../../app.py", "/music/cover/..%2f..%2fapp.py", "/music/cover/me/../../notes.db"]:
+        assert cl.get(path, headers=ME).status_code == 404
+
+
+def test_a_music_jobs_table_from_an_older_version_is_upgraded(cl):
+    sql("DROP TABLE IF EXISTS music_jobs")
+    sql("CREATE TABLE music_jobs (idea_id INTEGER NOT NULL, track TEXT NOT NULL, status TEXT NOT NULL, "
+        "progress REAL NOT NULL DEFAULT 0, error TEXT, title TEXT, artist TEXT, artwork TEXT, "
+        "updated_at TEXT NOT NULL, PRIMARY KEY (idea_id, track))")
+    r = cl.get("/ideas/50/music", headers=ME)
+    assert r.status_code == 200 and r.get_json()["left_today"] == 15
+    cols = {row[1] for row in sql("PRAGMA table_info(music_jobs)")}
+    assert {"user_id", "day", "palette"} <= cols

@@ -8,3 +8,5 @@ tzdata==2025.2
 openai>=1.54.0
 numpy>=2.0.0
 pillow-heif>=0.18.0
+yt-dlp[default]>=2025.11.12
+spotdl==4.6.0

@@ -19,6 +19,7 @@ export async function proxy(request: NextRequest) {
     pathname === "/about/prompts" ||
     pathname.startsWith("/shots/") ||
     pathname.startsWith("/splash/") ||
+    pathname.startsWith("/themes/") ||
     pathname === "/manifest.json" ||
     pathname === "/sw.js" ||
     pathname === "/icon.svg" ||

@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from create_users import DEFAULT_CATEGORIES
 import shared_state
+import stickers
 from locks import file_lock
 
 # --- Timezone Setup ---
@@ -381,6 +382,8 @@ def init_db():
         )
     ''')
 
+    stickers.ensure_schema(cursor)
+
     # NOTE: Default category seeding removed — handled per-user by create_users.py
 
     conn.commit()
@@ -584,9 +587,11 @@ def _limit_guests():
         return jsonify({'error': 'Content-Length required'}), 411
     length = length or 0
     limit = {'/upload': GUEST_FILE_BYTES, '/profile/avatar': GUEST_AVATAR_BYTES}.get(request.path, GUEST_BODY_BYTES)
+    if request.path == '/stickers':
+        limit = stickers.MAX_BYTES
     if length > limit:
         return jsonify({'error': 'Too large'}), 413
-    if request.path == '/upload':
+    if request.path in ('/upload', '/stickers'):
         held = _shared(shared_state.reserve, username, length, _disk_used(username),
                        GUEST_STORAGE_BYTES, time.time())
         if held is None:
@@ -701,7 +706,7 @@ def _drop_empty_guest(conn, guest_id: int, claimant_id: int) -> bool:
                        'WHERE g.user_id = ? AND g.guest = 1 AND g.blocked = 0', (guest_id,)).fetchone()
     if not row:
         return False
-    for table in ('ideas', 'moods', 'capsules'):
+    for table in ('ideas', 'moods', 'capsules', 'stickers'):
         if conn.execute(f'SELECT 1 FROM {table} WHERE user_id = ? LIMIT 1', (guest_id,)).fetchone():
             return False
     conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (guest_id,))
@@ -909,8 +914,26 @@ for _ext, _type in (('.m4a', 'audio/mp4'), ('.flac', 'audio/flac'), ('.wav', 'au
     _mimetypes.add_type(_type, _ext)
 
 
+import links as _links  # noqa: E402  one rule for "this note has a link"
+
+
 def _extension(filename: str) -> str:
     return filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+
+
+# Photos, video and audio must have one of these extensions, and are served
+# with the type listed here: never the type the uploader claimed, and never one
+# guessed from an arbitrary name (evil.html labelled image/png would otherwise
+# go out as text/html on the app's own origin). SVG is left out on purpose: it
+# can carry script. Anything not listed is only ever served as a download.
+MEDIA_TYPES = {
+    'image': {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp',
+              'gif': 'image/gif', 'heic': 'image/heic', 'heif': 'image/heif'},
+    'video': {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm'},
+    'audio': {'m4a': 'audio/mp4', 'mp4': 'audio/mp4', 'mp3': 'audio/mpeg', 'aac': 'audio/aac',
+              'wav': 'audio/wav', 'flac': 'audio/flac', 'ogg': 'audio/ogg', 'opus': 'audio/ogg',
+              'webm': 'audio/webm', 'aif': 'audio/aiff', 'aiff': 'audio/aiff'},
+}
 
 
 MAX_FILE_SIZE = 500 * 1024 * 1024  # 500MB
@@ -1005,8 +1028,13 @@ def list_ideas():
         # cursor is layered on top of it for the page query only.
         range_where = ['i.user_id = ?']
         range_params = [user_id]
-        if tag_id is None:
-            range_where.append('i.in_thread = 0')  # thread replies live inside their idea
+        links_only = request.args.get('links') == '1'
+        if tag_id is None and not links_only:
+            # Thread replies live inside their idea. A tag or the Links filter
+            # (Search) finds them too, like text search does.
+            range_where.append('i.in_thread = 0')
+        if links_only:
+            range_where.append(_links.link_sql('i'))
         if tag_id is not None:
             # EXISTS rather than JOIN: no risk of duplicate rows, and it uses
             # idx_idea_tags_tag directly.
@@ -1220,6 +1248,8 @@ def search_ideas_text():
                 'WHERE it.idea_id = i.id AND it.tag_id = ?)'
             )
             tag_params = (tag_id,)
+        if request.args.get('links') == '1':
+            tag_clause += ' AND ' + _links.link_sql('i')  # Search's Links filter
 
         conn = get_conn()
         conn.row_factory = sqlite3.Row
@@ -3017,6 +3047,11 @@ def upload_file():
 
     if not is_document and not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
         return jsonify({'error': f'File type not allowed: {content_type or "unknown"}'}), 400
+    if not is_document:
+        kind = content_type.split('/', 1)[0]
+        if _extension(file.filename) not in MEDIA_TYPES.get(kind, {}):
+            ext = _extension(file.filename)
+            return jsonify({'error': f'File type not allowed: {"." + ext if ext else "no extension"}'}), 400
 
     user_id = get_user_id()
     if user_id is None:
@@ -3156,7 +3191,15 @@ def _send_upload(filename):
             'uploads', filename, as_attachment=True, mimetype='application/octet-stream',
             download_name=row[1] or os.path.basename(filename),
         )
-    return send_from_directory('uploads', filename)
+    # Avatars have no idea_media row and are images; sketches are PNGs.
+    kind = {'sketch': 'image', None: 'image'}.get(row[0] if row else None, row[0] if row else 'image')
+    mimetype = MEDIA_TYPES.get(kind, {}).get(_extension(filename))
+    if mimetype is None:
+        # Not a known media file (say, one stored before extensions were
+        # checked): a download, never rendered.
+        return send_from_directory('uploads', filename, as_attachment=True,
+                                   mimetype='application/octet-stream')
+    return send_from_directory('uploads', filename, mimetype=mimetype)
 
 
 @app.route('/uploads/<path:filename>')
@@ -3319,6 +3362,7 @@ def get_feed():
             for m in cursor.fetchall():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
+                    'filename': m['filename'],
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -3550,6 +3594,7 @@ def get_starred_feed_posts():
             for m in cursor.fetchall():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
+                    'filename': m['filename'],
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -3991,6 +4036,11 @@ def set_idea_tags(idea_id):
 # YouTube Music downloads (music.py). Imported last: it reads helpers above.
 from music import bp as _music_bp  # noqa: E402
 app.register_blueprint(_music_bp)
+app.register_blueprint(stickers.bp)
+
+# The Library tab (library.py).
+from library import bp as _library_bp  # noqa: E402
+app.register_blueprint(_library_bp)
 
 
 if __name__ == '__main__':

@@ -5,6 +5,8 @@ import { ThemeProvider } from "@/components/theme/theme-provider";
 import { BiometricGate } from "@/components/auth/biometric-gate";
 import { SyncStatus } from "@/components/layout/sync-status";
 import { Providers } from "@/components/providers";
+import { PlayerBar } from "@/components/music/player-bar";
+import { RetroCat } from "@/components/theme/retro-cat";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
@@ -13,7 +15,9 @@ export const metadata: Metadata = {
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    // Not "black-translucent": on iOS 26 and later that blurs the top of an
+    // installed app. With "default" the status bar takes the header's colour.
+    statusBarStyle: "default",
     title: "Think Tank",
     startupImage: startupImages,
   },
@@ -44,7 +48,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("think-tank-theme");if(t)document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme","minimal-dark")}catch(e){document.documentElement.setAttribute("data-theme","minimal-dark")}})();try{if(sessionStorage.getItem("tt-intro")||location.search.indexOf("capture=")>-1)document.documentElement.classList.add("tt-no-intro");sessionStorage.setItem("tt-intro","1")}catch(e){}if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
+            __html: `(function(){try{var t=localStorage.getItem("think-tank-theme");if(t)document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme","minimal-dark")}catch(e){document.documentElement.setAttribute("data-theme","minimal-dark")}})();try{if(sessionStorage.getItem("tt-intro")||location.search.indexOf("capture=")>-1)document.documentElement.classList.add("tt-no-intro");sessionStorage.setItem("tt-intro","1")}catch(e){}if(navigator.standalone){var r=document.documentElement;r.classList.add("tt-ios-app");var h=screen.height-window.innerHeight;if(h>0&&h<80)r.style.setProperty("--tt-status",h+"px")}if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
           }}
         />
       </head>
@@ -61,6 +65,8 @@ export default function RootLayout({
               {children}
             </BiometricGate>
             <SyncStatus />
+            <PlayerBar />
+            <RetroCat />
           </Providers>
           <Toaster
             position="top-center"

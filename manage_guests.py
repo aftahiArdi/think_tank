@@ -7,12 +7,13 @@
 
 Blocking takes effect on their next request; their data is kept.
 """
+import os
 import sqlite3
 import sys
 
 
 def main(argv):
-    conn = sqlite3.connect('notes.db')
+    conn = sqlite3.connect(os.environ.get('DB_PATH', 'notes.db'))
     if argv == ['list']:
         rows = conn.execute(
             'SELECT u.username, g.email, g.linked_at, g.blocked, '

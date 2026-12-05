@@ -20,6 +20,8 @@ type FilterProps = {
   mode: "filter";
   value: number | null;
   onChange: (id: number | null) => void;
+  /** Chips shown before the tags in the same row (Search's Links filter). */
+  leading?: React.ReactNode;
 };
 
 type TagChipsProps = (SelectProps | FilterProps) & {
@@ -43,7 +45,7 @@ function Chip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className="min-h-10 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap flex-shrink-0 active:opacity-70 transition-opacity"
+      className="tt-chip min-h-10 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap flex-shrink-0 active:opacity-70 transition-opacity"
       style={{
         backgroundColor: active ? tag.color : "var(--card)",
         // Selected chips carry an arbitrary user-chosen hue, so white is the
@@ -124,7 +126,7 @@ function AddTag({ value, onChange, onPendingChange }: Omit<SelectProps, "mode">)
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="min-h-10 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap active:opacity-70"
+        className="tt-chip min-h-10 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap active:opacity-70"
         style={{ color: "var(--foreground)", border: "1px dashed var(--muted-foreground)" }}
       >
         <Plus size={12} strokeWidth={2.5} className="inline-block align-[-2px] mr-1" aria-hidden />
@@ -183,9 +185,10 @@ export function TagChips(props: TagChipsProps) {
 
   if (tags.length === 0 && props.mode === "filter") {
     // Callers without somewhere to manage tags show nothing.
-    if (!onManage) return null;
+    if (!onManage) return props.leading ? <div className={`flex gap-1.5 ${className ?? ""}`}>{props.leading}</div> : null;
     return (
-      <div className={className}>
+      <div className={`flex gap-1.5 ${className ?? ""}`}>
+        {props.leading}
         <button
           type="button"
           onClick={onManage}
@@ -229,6 +232,7 @@ export function TagChips(props: TagChipsProps) {
       {props.mode === "select" && (
         <AddTag value={props.value} onChange={props.onChange} onPendingChange={props.onPendingChange} />
       )}
+      {props.mode === "filter" && props.leading}
       {tags.map((tag) => (
         <Chip
           key={tag.id}

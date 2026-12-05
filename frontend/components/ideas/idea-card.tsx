@@ -4,15 +4,25 @@ import { PromptLine } from "@/components/ideas/prompt-line";
 import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { mutate as globalMutate } from "swr";
-import { Star, Play, Mic } from "lucide-react";
+import { Star, Play, Mic, MessageCircle } from "lucide-react";
 import type { Idea } from "@/lib/types";
 import { GlowCard } from "@/components/ui/glow-card";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
+import { ExternalLink } from "@/components/ui/external-link";
 import { LinkPreview } from "@/components/ui/link-preview";
 import { LocationPill } from "@/components/location/location-pill";
 import { formatTime } from "@/lib/utils/dates";
 import { haptics } from "@/lib/haptics";
 import { thumbUrl, preloadImage } from "@/lib/utils/thumb";
+import { FileCard, SongRow, noteTracks } from "@/components/music/attachments";
+import { isVoiceMemo } from "@/lib/media";
+
+/** Songs on a card play straight from the feed, without opening the note. */
+function CardSongs({ idea }: { idea: Idea }) {
+  const songs = useMemo(() => noteTracks(idea), [idea]);
+  if (songs.length === 0) return null;
+  return <div className="space-y-1.5">{songs.map((t) => <SongRow key={t.src} track={t} queue={songs} compact />)}</div>;
+}
 
 interface IdeaCardProps {
   idea: Idea;
@@ -66,17 +76,9 @@ function linkify(text: string, terms: string[] = EMPTY_HIGHLIGHT) {
       parts.push(...highlightText(text.slice(last, match.index), terms, `h${last}`));
     }
     parts.push(
-      <a
-        key={match.index}
-        href={match[0]}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="underline"
-        style={{ color: "var(--primary, #6366f1)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <ExternalLink key={match.index} href={match[0]} inCard className="underline" style={{ color: "var(--primary, #6366f1)" }}>
         {match[0]}
-      </a>
+      </ExternalLink>
     );
     last = match.index + match[0].length;
   }
@@ -181,9 +183,13 @@ export const IdeaCard = memo(function IdeaCard({
           {idea.media.filter(m => m.media_type === "video").map((m) => (
             <InlineVideo key={m.id} src={m.url} />
           ))}
-          {idea.media.filter(m => m.media_type !== "video").length > 0 && (
+          <CardSongs idea={idea} />
+          {idea.media.filter(m => m.media_type === "file").map((m) => (
+            <FileCard key={m.id} media={m} compact />
+          ))}
+          {idea.media.filter(m => m.media_type !== "video" && m.media_type !== "file" && (m.media_type !== "audio" || isVoiceMemo(m))).length > 0 && (
             <div className="flex gap-2 overflow-x-auto">
-              {idea.media.filter(m => m.media_type !== "video").map((m) =>
+              {idea.media.filter(m => m.media_type !== "video" && m.media_type !== "file" && (m.media_type !== "audio" || isVoiceMemo(m))).map((m) =>
                 m.media_type === "audio" ? (
                   <div
                     key={m.id}
@@ -236,6 +242,12 @@ export const IdeaCard = memo(function IdeaCard({
             stopPropagation
           />
         </div>
+        {!!idea.reply_count && (
+          <span className="flex items-center gap-1 text-xs flex-shrink-0"
+            style={{ color: "var(--muted-foreground)" }}>
+            <MessageCircle size={12} /> {idea.reply_count} {idea.reply_count === 1 ? "reply" : "replies"}
+          </span>
+        )}
         <span
           className="text-xs flex-shrink-0"
           style={{ color: idea.sync === "rejected" ? "#ef4444" : "var(--muted-foreground)" }}

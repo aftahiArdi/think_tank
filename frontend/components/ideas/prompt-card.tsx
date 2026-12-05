@@ -48,7 +48,7 @@ export function PromptCard({
     const kind = KIND[meta?.kind ?? "question"];
     return (
       <div
-        className="rounded-xl px-3.5 py-3 animate-in fade-in-0 slide-in-from-top-1 duration-200"
+        className="tt-prompt rounded-xl px-3.5 py-3 animate-in fade-in-0 slide-in-from-top-1 duration-200"
         style={{
           backgroundColor: "color-mix(in oklab, var(--primary) 9%, var(--card))",
           border: "1px solid color-mix(in oklab, var(--primary) 25%, var(--border))",

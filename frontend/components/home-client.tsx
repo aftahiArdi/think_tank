@@ -12,11 +12,13 @@ import { BottomNav, type TabName } from "@/components/layout/bottom-nav";
 import { IdeaFeed } from "@/components/ideas/idea-feed";
 import { IdeaCard } from "@/components/ideas/idea-card";
 import { CaptureSheet, CAPTURE_OPEN_KEY, hasCaptureDraft } from "@/components/ideas/capture-sheet";
+import { WriteRoom, DESKTOP_QUERY } from "@/components/ideas/write-room";
 import { clearPendingReply, pendingReplyId } from "@/lib/reply-draft";
 import { refreshDeviceTokenDaily } from "@/lib/device-token";
 import { SearchBar } from "@/components/search/search-bar";
 import { TagChips } from "@/components/tags/tag-chips";
 import { SearchResults } from "@/components/search/search-results";
+import { LinksChip } from "@/components/search/links-chip";
 import { FeedPostCard } from "@/components/feed/feed-post-card";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { useStarredFeedPosts } from "@/lib/hooks/use-feed";
@@ -42,6 +44,7 @@ import { randomPrompt } from "@/lib/prompts";
 // Everything not on screen at launch is split out of the startup bundle and
 // fetched the first time it's opened (sheets, secondary tabs, settings).
 const SketchPad = dynamic(() => import("@/components/sketch/sketch-pad").then((m) => m.SketchPad), { ssr: false });
+const LibraryView = dynamic(() => import("@/components/library/library-view").then((m) => m.LibraryView), { ssr: false });
 const StatsView = dynamic(() => import("@/components/stats/stats-view").then((m) => m.StatsView), { ssr: false });
 const FeedView = dynamic(() => import("@/components/feed/feed-view").then((m) => m.FeedView), { ssr: false });
 const MoodSheet = dynamic(() => import("@/components/mood/mood-sheet").then((m) => m.MoodSheet), { ssr: false });
@@ -55,6 +58,7 @@ export function HomeClient() {
   const [activeTab, setActiveTab] = useState<TabName>(() => feedViewState.tab);
   useEffect(() => { feedViewState.tab = activeTab; }, [activeTab]);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [writeOpen, setWriteOpen] = useState(false);
   const [autoRecord, setAutoRecord] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(() => feedViewState.settingsOpen);
   const [moodOpen, setMoodOpen] = useState(false);
@@ -186,12 +190,12 @@ export function HomeClient() {
     window.history.replaceState(null, "", clean);
   }, []);
 
-  // Desktop keyboard shortcuts: N = new idea, / = search, 1–5 = tabs.
+  // Desktop keyboard shortcuts: N = new idea, W = distraction-free writing, / = search, 1–5 = tabs, S = stats.
   // Ignored while typing or while any sheet/dialog is open.
-  const overlayOpen = captureOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
+  const overlayOpen = captureOpen || writeOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
   useEffect(() => {
     if (overlayOpen) return;
-    const TAB_KEYS: TabName[] = ["ideas", "search", "feed", "stats", "rewind"];
+    const TAB_KEYS: TabName[] = ["ideas", "search", "feed", "library", "rewind"];
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
@@ -200,11 +204,16 @@ export function HomeClient() {
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
         setCaptureOpen(true);
+      } else if ((e.key === "w" || e.key === "W") && window.matchMedia(DESKTOP_QUERY).matches) {
+        e.preventDefault();
+        setWriteOpen(true);
       } else if (e.key === "/") {
         e.preventDefault();
         setActiveTab("search");
         requestAnimationFrame(() =>
           document.querySelector<HTMLInputElement>('input[type="search"]')?.focus());
+      } else if (e.key === "s" || e.key === "S") {
+        setActiveTab("stats");
       } else if (/^[1-5]$/.test(e.key)) {
         const tab = TAB_KEYS[Number(e.key) - 1];
         if (tab === "rewind") setRewindOpen(true);
@@ -313,6 +322,9 @@ export function HomeClient() {
       <Header
         onSettingsClick={() => setSettingsOpen(true)}
         onMoodClick={() => setMoodOpen(true)}
+        onStatsClick={() => handleTabChange("stats")}
+        statsActive={activeTab === "stats"}
+        onWriteClick={() => setWriteOpen(true)}
         ideaCount={total}
       />
 
@@ -371,19 +383,26 @@ export function HomeClient() {
               mode="filter"
               value={search.tagId}
               onChange={search.setTagId}
+              leading={<LinksChip active={search.linksOnly} onChange={search.setLinksOnly} />}
               onManage={() => setSettingsOpen(true)}
               className="mb-4"
             />
             <SearchResults
               query={search.query}
               tagId={search.tagId}
+              linksOnly={search.linksOnly}
               matches={search.matches}
               isSearching={search.isSearching}
+              hasMore={search.hasMore}
+              loadingMore={search.loadingMore}
+              onLoadMore={search.loadMore}
             />
           </>
         )}
 
         {activeTab === "feed" && <FeedView />}
+
+        {activeTab === "library" && <LibraryView stamp={ideas.slice(0, 20).map((i) => `${i.id}:${i.media.length}`).join()} />}
 
         {activeTab === "stats" && <StatsView ideas={ideas} />}
 
@@ -418,8 +437,18 @@ export function HomeClient() {
         onAutoRecordConsumed={() => setAutoRecord(false)}
         initialPrompt={capturePrompt}
         onInitialPromptConsumed={() => setCapturePrompt(null)}
-        acceptDrops={!sketchOpen}
+        acceptDrops={!sketchOpen && !writeOpen}
       />
+
+      {writeOpen && (
+        <WriteRoom
+          onClose={() => setWriteOpen(false)}
+          onSave={(content, location) => {
+            handleAdd(content, undefined, location, []);
+            toast.success("Idea saved");
+          }}
+        />
+      )}
 
       <SketchPad
         open={sketchOpen}

@@ -1,0 +1,11 @@
+/* The drawn cat steps aside while its stand-in (retro-cat.tsx) moves. */
+:root[data-theme="retrofuture"][data-cat~="title"] .tt-title::before { visibility: hidden; }
+:root[data-theme="retrofuture"][data-cat~="banner"] .tt-banner.tt-banner { background: #e2b3ce !important; }
+.tt-cat-actor, .tt-cat-bit { position: fixed; z-index: 300; pointer-events: none; }
+.tt-cat-actor { background: center / contain no-repeat; transform-origin: 50% 100%; }
+.tt-cat-bit {
+  font: 700 16px/1 ui-monospace, monospace; color: #e8b0f8;
+  text-shadow: 1px 1px 0 #191610, -1px -1px 0 #191610;
+}
+/* The banner's cat is pink on pink: outline it while it moves. */
+.tt-cat-actor[data-home="banner"] { filter: drop-shadow(1.5px 0 0 #191610) drop-shadow(-1.5px 0 0 #191610) drop-shadow(0 1.5px 0 #191610) drop-shadow(0 -1.5px 0 #191610); }

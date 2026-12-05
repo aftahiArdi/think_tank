@@ -1,7 +1,8 @@
 export interface IdeaMedia {
   id: number;
   filename: string;
-  media_type: "image" | "sketch" | "video" | "audio";
+  /** "file": a document (PDF, Markdown, …). Only ever downloaded, never shown. */
+  media_type: "image" | "sketch" | "video" | "audio" | "file";
   file_size: number;
   url: string;
 }
@@ -27,10 +28,12 @@ export interface Idea {
   content: string;
   /** Set when this note was written as a reply to an older note (Rewind). */
   parent_id?: number | null;
+  /** Replies in this idea's thread, at any depth. Only the feed list sends it. */
+  reply_count?: number;
   /** The reflection prompt this note answers, if it was written to one. */
   prompt?: string | null;
   timestamp: string;
-  media_type: "text" | "image" | "sketch" | "video" | "audio" | "mixed";
+  media_type: "text" | "image" | "sketch" | "video" | "audio" | "file" | "mixed";
   has_media: boolean;
   starred: boolean;
   owner_username: string;
@@ -48,6 +51,11 @@ export interface Idea {
   client_id?: string;
 }
 
+/** A file on a shared post. The feed API has not always sent `filename` (only
+ *  `url`), so it is optional here: code must use `mediaName()` and cope with
+ *  either. Typing it as IdeaMedia once let a missing filename crash the feed. */
+export type FeedMedia = Omit<IdeaMedia, "filename"> & { filename?: string };
+
 export interface FeedPost {
   id: number;
   idea_id: number;
@@ -57,7 +65,7 @@ export interface FeedPost {
     avatar_url: string | null;
   };
   content: string;
-  media: IdeaMedia[];
+  media: FeedMedia[];
   is_mine: boolean;
   viewer_starred: boolean;
 }
@@ -83,6 +91,14 @@ export interface SearchResult extends Idea {
 }
 
 export type ThemeName =
+  | "aivazovsky"
+  | "retrofuture"
+  | "lilies"
+  | "blackboard"
+  | "marigold"
+  | "willow"
+  | "durer"
+  | "haeckel"
   | "minimal-dark"
   | "soft-neutral"
   | "glass-modern"
@@ -90,7 +106,26 @@ export type ThemeName =
   | "moonlight"
   | "warm-charcoal"
   | "nord"
-  | "forest";
+  | "forest"
+  | "retro"
+  | "snow-leopard"
+  | "ios-6"
+  | "catppuccin"
+  | "gruvbox"
+  | "dracula"
+  | "tactical"
+  | "braun"
+  | "runner"
+  | "phantom"
+  | "void"
+  | "nier-beige"
+  | "lookout"
+  | "antiquity"
+  | "retroism"
+  | "retroism-dark"
+  | "aero"
+  | "aero-pool"
+  | "balatro";
 
 export interface Mood {
   id: number;

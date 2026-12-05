@@ -39,7 +39,9 @@ export function useSwipeBack<T extends HTMLElement>(onBack: () => void) {
 
     const onStart = (e: TouchEvent) => {
       const t = e.touches[0];
-      armed = e.touches.length === 1 && t.clientX <= EDGE;
+      armed = e.touches.length === 1 && t.clientX <= EDGE
+        // a sticker being dragged near the edge is not a swipe back
+        && !(e.target instanceof Element && e.target.closest("[data-no-swipe].touch-none"));
       if (!armed) return;
       startX = lastX = t.clientX;
       startY = t.clientY;

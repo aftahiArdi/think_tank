@@ -3,7 +3,8 @@ import http from "node:http";
 import { Readable } from "node:stream";
 import { AUTH_COOKIE, verifyToken } from "@/lib/auth-token";
 
-const BINARY_CONTENT_TYPE = /^(image|video|audio)\//;
+// Uploads: media, and documents (always served as octet-stream downloads).
+const BINARY_CONTENT_TYPE = /^((image|video|audio)\/|application\/octet-stream)/;
 
 async function proxy(req: NextRequest) {
   const apiUrl = process.env.API_URL || "http://localhost:6000";
@@ -47,6 +48,10 @@ async function proxy(req: NextRequest) {
         path: parsed.pathname + parsed.search,
         method: req.method,
         headers,
+        // A fresh connection per request. Node's shared pool reuses idle sockets
+        // for up to 5s but gunicorn closes them after 2s; a request that lands on
+        // a closing one dies with "socket hang up" (seen as "Failed to update star").
+        agent: false,
       },
       (res) => {
         const responseHeaders = new Headers();
@@ -63,14 +68,37 @@ async function proxy(req: NextRequest) {
           // Remove Next.js RSC vary headers — they fragment the browser media cache
           responseHeaders.delete("vary");
 
-          // Stream binary content (images, video) — no buffering
+          // Stream binary content (images, video, audio) — no buffering.
+          // The browser often walks away mid-file (a seek, leaving the page);
+          // then the stream is cancelled and Flask's response is dropped.
+          // Without `cancel` and the `done` guard, the next chunk was pushed
+          // into a closed stream, an uncaughtException in the server.
+          let done = false;
           const stream = new ReadableStream({
             start(controller) {
-              res.on("data", (chunk: Buffer) =>
-                controller.enqueue(new Uint8Array(chunk))
-              );
-              res.on("end", () => controller.close());
-              res.on("error", (err) => controller.error(err));
+              res.on("data", (chunk: Buffer) => {
+                if (done) return;
+                try {
+                  controller.enqueue(new Uint8Array(chunk));
+                } catch {
+                  done = true;
+                  res.destroy();
+                }
+              });
+              res.on("end", () => {
+                if (done) return;
+                done = true;
+                try { controller.close(); } catch { /* already closed */ }
+              });
+              res.on("error", (err) => {
+                if (done) return;
+                done = true;
+                try { controller.error(err); } catch { /* already closed */ }
+              });
+            },
+            cancel() {
+              done = true;
+              res.destroy();
             },
           });
           resolve(

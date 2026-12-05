@@ -2,21 +2,12 @@
 
 import { Check } from "lucide-react";
 import { useTheme } from "@/components/theme/theme-provider";
-import type { ThemeName } from "@/lib/types";
-
-const THEMES: { name: ThemeName; label: string; bg: string; card: string; accent: string }[] = [
-  { name: "minimal-dark",  label: "Minimal Dark",  bg: "#0a0a0a", card: "#141414",              accent: "#fafafa"  },
-  { name: "soft-neutral",  label: "Soft Neutral",  bg: "#f8f7f4", card: "#ffffff",              accent: "#1a1a1a"  },
-  { name: "glass-modern",  label: "Glass Modern",  bg: "#0f0f1a", card: "rgba(255,255,255,.06)", accent: "#a78bfa"  },
-  { name: "midnight",      label: "Midnight",      bg: "#0d1117", card: "#161b22",              accent: "#e6edf3"  },
-  { name: "moonlight",     label: "Moonlight",     bg: "#1e1e2e", card: "#27273a",              accent: "#cba6f7"  },
-  { name: "warm-charcoal", label: "Warm",          bg: "#111110", card: "#1c1b1a",              accent: "#eeede9"  },
-  { name: "nord",          label: "Nord",          bg: "#1a1e2e", card: "#242938",              accent: "#89b4fa"  },
-  { name: "forest",        label: "Forest",        bg: "#0d1210", card: "#141d19",              accent: "#4ade80"  },
-];
+import { THEMES } from "@/lib/themes";
 
 export function ThemeSelector() {
   const { theme, setTheme } = useTheme();
+
+  const by = THEMES.find((t) => t.name === theme)?.by;
 
   return (
     <div>
@@ -52,6 +43,11 @@ export function ThemeSelector() {
           );
         })}
       </div>
+      {by && (
+        <a href={by.url} target="_blank" rel="noreferrer" className="block mt-3 text-xs underline" style={{ color: "var(--muted-foreground)" }}>
+          Art by {by.name}
+        </a>
+      )}
     </div>
   );
 }

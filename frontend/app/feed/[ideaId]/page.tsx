@@ -9,12 +9,15 @@ import { ArrowLeft, Star } from "lucide-react";
 import { fetchFeedIdea, starFeedPost, unstarFeedPost } from "@/lib/api";
 import { formatDate, formatTime } from "@/lib/utils/dates";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
+import { FileCard, SongRow, noteTracks } from "@/components/music/attachments";
+import { isVoiceMemo } from "@/lib/media";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { Calendar, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
+import { StickerBoard } from "@/components/stickers/sticker-board";
 
 export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: string }> }) {
   const { ideaId } = use(params);
@@ -26,6 +29,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
   const { data: idea, isLoading } = useSWR(`feed-idea-${id}`, () => fetchFeedIdea(id));
 
   const isStarred = starredOverride ?? idea?.viewer_starred ?? false;
+  const sharedTracks = idea ? noteTracks({ id: idea.id, media: idea.media }) : [];
 
   const handleStarToggle = async () => {
     if (!idea) return;
@@ -46,7 +50,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
   };
 
   return (
-    <div className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
+    <div className="min-h-screen overflow-x-clip" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
       {/* Header */}
       <header
         className="sticky top-0 z-40 flex items-center justify-between px-4"
@@ -89,7 +93,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
       )}
 
       {idea && (
-        <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
+        <div className="relative max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
 
           {/* Author card */}
           <div
@@ -122,6 +126,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
           {/* Content card */}
           {idea.content && (
             <div
+              data-sticker-anchor
               className="px-5 py-4 rounded-2xl"
               style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
             >
@@ -141,7 +146,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
 
           {/* Media */}
           {idea.media.length > 0 && (
-            <div className="space-y-3">
+            <div data-sticker-anchor className="space-y-3">
               {idea.media.map((m) =>
                 m.media_type === "video" ? (
                   <video
@@ -152,7 +157,10 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
                     style={{ backgroundColor: "var(--card)" }}
                   />
                 ) : m.media_type === "audio" ? (
-                  <VoiceMemoPlayer key={m.id} src={m.url} />
+                  isVoiceMemo(m) ? <VoiceMemoPlayer key={m.id} src={m.url} />
+                    : <SongRow key={m.id} media={m} track={sharedTracks.find((t) => t.src === m.url)!} queue={sharedTracks} />
+                ) : m.media_type === "file" ? (
+                  <FileCard key={m.id} media={m} />
                 ) : (
                   <button
                     key={m.id}
@@ -184,6 +192,8 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
               <p className="text-sm italic" style={{ color: "var(--muted-foreground)" }}>Empty idea.</p>
             </div>
           )}
+
+          <StickerBoard key={idea.id} ideaId={idea.id} />
         </div>
       )}
 

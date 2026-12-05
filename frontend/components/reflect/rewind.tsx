@@ -11,6 +11,7 @@
 import { IconBadge } from "@/components/ui/icon-badge";
 import { PromptLine } from "@/components/ideas/prompt-line";
 import { feedViewState } from "@/lib/feed-view-state";
+import { useReelDrag } from "@/lib/hooks/use-reel-drag";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -19,6 +20,7 @@ import { toast } from "sonner";
 import { fetchIdea, fetchRewind, fetchThread, markCapsuleSeen, type RewindItem } from "@/lib/api";
 import { mutate as globalMutate } from "swr";
 import { getReplyDraft, setReplyDraft } from "@/lib/reply-draft";
+import { fetchFix } from "@/lib/hooks/use-location";
 import { thumbUrl } from "@/lib/utils/thumb";
 import { haptics } from "@/lib/haptics";
 import { SmearCaret } from "@/components/ideas/smear-caret";
@@ -54,15 +56,17 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
   const keyboard = useKeyboardInset();
 
   useEffect(() => {
-    if (open) ref.current?.focus({ preventScroll: true });
+    if (!open) return;
+    ref.current?.focus({ preventScroll: true });
+    void fetchFix(); // so the reply can record where it was written
   }, [open]);
 
   if (!open) {
     return (
       <button
         onClick={() => { haptics.tap(); setOpen(true); }}
-        className="w-full flex items-center gap-2 rounded-2xl px-4 py-3 text-left text-sm active:scale-[0.99] transition-transform"
-        style={{ backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.65)" }}
+        className="tt-panel tt-reply w-full flex items-center gap-2 rounded-2xl px-4 py-3 text-left text-sm active:scale-[0.99] transition-transform"
+        style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--muted-foreground)" }}
       >
         <CornerDownRight size={15} />
         {text.trim() ? <span className="truncate">Draft: {text.trim()}</span> : "Reply to past you…"}
@@ -88,8 +92,8 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
           bottom: keyboard > 0 ? keyboard + 8 : "max(12px, env(safe-area-inset-bottom))",
           transition: "bottom 0.15s ease",
         }}>
-    <div className="max-w-lg mx-auto rounded-2xl p-2 animate-in fade-in-0 slide-in-from-bottom-2 duration-200"
-      style={{ backgroundColor: "#1c1c1e", border: "1px solid rgba(255,255,255,0.14)" }}>
+    <div className="tt-panel max-w-lg mx-auto rounded-2xl p-2 animate-in fade-in-0 slide-in-from-bottom-2 duration-200"
+      style={{ backgroundColor: "var(--popover)", border: "1px solid var(--border)" }}>
       <div className="relative">
         <textarea
           ref={ref}
@@ -103,18 +107,18 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
           rows={3}
           placeholder="How do you see this now?"
           className="w-full resize-none bg-transparent px-2.5 py-2 text-[15px] leading-relaxed outline-none focus-visible:outline-none"
-          style={{ color: "#fff" }}
+          style={{ color: "var(--foreground)", outline: "none" }}
         />
-        <SmearCaret textareaRef={ref} color="#fff" />
+        <SmearCaret textareaRef={ref} />
       </div>
       <div className="flex justify-end gap-2 px-1 pb-1">
         <button onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-lg text-xs"
-          style={{ color: "rgba(255,255,255,0.6)" }}>
+          style={{ color: "var(--muted-foreground)" }}>
           Cancel
         </button>
         <button onClick={send} disabled={!text.trim()}
           className="px-4 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-40"
-          style={{ backgroundColor: "#fff", color: "#000" }}>
+          style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}>
           Save reply
         </button>
       </div>
@@ -135,40 +139,40 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
 
   return (
     <section className="h-full w-full snap-start snap-always flex flex-col md:justify-center px-5 md:px-0"
-      style={{ paddingTop: "max(64px, calc(env(safe-area-inset-top) + 52px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
+      style={{ paddingTop: "max(76px, calc(env(safe-area-inset-top) + 64px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
       {/* Phone: fills the screen. Desktop: a centred card (see .tt-rewind-card). */}
       <div className="tt-rewind-card w-full max-w-lg mx-auto flex-1 min-h-0 flex flex-col">
         <div className="flex items-center gap-2 mb-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1 rounded-full"
-            style={{ backgroundColor: item.reason ? "var(--primary)" : "rgba(255,255,255,0.1)",
-                     color: item.reason ? "var(--primary-foreground)" : "rgba(255,255,255,0.75)" }}>
+          <span className={`text-[11px] font-semibold uppercase tracking-wider px-2 py-1 rounded-full ${item.reason ? "tt-thumb" : ""}`}
+            style={{ backgroundColor: item.reason ? "var(--primary)" : "color-mix(in srgb, var(--foreground) 10%, transparent)",
+                     color: item.reason ? "var(--primary-foreground)" : "var(--foreground)" }}>
             {item.reason || agoLabel(idea.timestamp)}
           </span>
           {replies > 0 && (
-            <span className="flex items-center gap-1 text-[11px]" style={{ color: "rgba(255,255,255,0.55)" }}>
+            <span className="flex items-center gap-1 text-[11px]" style={{ color: "var(--muted-foreground)" }}>
               <MessageCircle size={12} /> {replies} repl{replies === 1 ? "y" : "ies"}
             </span>
           )}
         </div>
-        <p className="text-[12px] mb-5" style={{ color: "rgba(255,255,255,0.5)" }}>
+        <p className="text-[12px] mb-5" style={{ color: "var(--muted-foreground)" }}>
           {fullDate(idea.timestamp)}
         </p>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 -mr-1 tt-rewind-scroll flex flex-col">
+        <div className="tt-rewind-note flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 -mr-1 tt-rewind-scroll flex flex-col">
           {/* my-auto: short notes sit in the middle, long ones scroll from the top */}
           <div className="my-auto py-2">
           {idea.prompt && (
-            <PromptLine prompt={idea.prompt} className="text-[13px] italic mb-3" style={{ color: "rgba(255,255,255,0.55)" }} />
+            <PromptLine prompt={idea.prompt} className="text-[13px] italic mb-3" style={{ color: "var(--muted-foreground)" }} />
           )}
           {text && (
-            <p className={`${size} whitespace-pre-wrap break-words`} style={{ color: "#fff" }}>{text}</p>
+            <p className={`${size} whitespace-pre-wrap break-words`} style={{ color: "var(--foreground)" }}>{text}</p>
           )}
           {image && (
             <img src={thumbUrl(image.url, 1080)} alt="" loading="lazy" decoding="async"
               className="mt-5 w-full max-h-[48vh] object-cover rounded-2xl" />
           )}
           {!text && !image && (
-            <div className="flex items-center gap-3 text-lg" style={{ color: "rgba(255,255,255,0.7)" }}>
+            <div className="flex items-center gap-3 text-lg" style={{ color: "var(--muted-foreground)" }}>
               {idea.media_type === "audio" ? <><IconBadge icon={Mic} tone="rose" size={40} /> A voice memo</>
                 : idea.media_type === "video" ? <><IconBadge icon={Video} tone="sky" size={40} /> A video</>
                 : "Media note"}
@@ -183,7 +187,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
                 </span>
               ))}
               {idea.location_name && (
-                <span className="flex items-center gap-1 text-[11px]" style={{ color: "rgba(255,255,255,0.5)" }}>
+                <span className="flex items-center gap-1 text-[11px]" style={{ color: "var(--muted-foreground)" }}>
                   <MapPin size={11} /> {idea.location_name}
                 </span>
               )}
@@ -196,7 +200,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
           <ReplyBox ideaId={idea.id} onSend={(t) => { onReply(t); setReplies((n) => n + 1); }} />
           <Link href={`/ideas/${idea.id}`}
             className="flex items-center justify-center gap-1 text-[11px] min-h-11"
-            style={{ color: "rgba(255,255,255,0.45)" }}>
+            style={{ color: "var(--muted-foreground)" }}>
             Open note <ArrowUpRight size={11} />
           </Link>
         </div>
@@ -339,6 +343,9 @@ export function Rewind({
     if (!exhausted && i >= items.length - 3) void load(false, items.map((it) => it.idea.id));
   };
 
+  // Touch: hold and drag the reel, let go to move on or back.
+  useReelDrag(scrollRef, open, ".tt-rewind-scroll");
+
   // One note per step, whatever the input: buttons, keys or a wheel/trackpad gesture.
   const step = useCallback((dir: 1 | -1) => {
     const el = scrollRef.current;
@@ -390,21 +397,24 @@ export function Rewind({
 
   return (
     <div className="fixed inset-0 z-[60] animate-in fade-in-0 duration-200"
-      style={{ background: "radial-gradient(120% 80% at 50% 0%, #1c1c22 0%, #0a0a0c 60%)" }}
+      style={{ background: "radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--foreground) 7%, var(--background)) 0%, var(--background) 60%)" }}
       role="dialog" aria-modal="true" aria-label="Rewind">
       {/* Top bar */}
-      <div className="absolute top-0 inset-x-0 z-10 flex items-center justify-between px-4 pointer-events-none"
-        style={{ paddingTop: "max(14px, env(safe-area-inset-top))" }}>
+      <div className="tt-header absolute top-0 inset-x-0 z-10 flex items-center justify-between px-4 pointer-events-none"
+        style={{ paddingTop: "max(14px, env(safe-area-inset-top))", paddingBottom: 8 }}>
         <div className="pointer-events-auto">
-          <p className="text-[15px] font-bold tracking-tight" style={{ color: "#fff" }}>Rewind</p>
-          <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.45)" }}>
+          <h2 className="tt-title inline-block text-[15px] font-bold tracking-tight"
+            style={{ background: "linear-gradient(135deg, var(--foreground), var(--foreground))", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
+            Rewind
+          </h2>
+          <p className="text-[10px]" style={{ color: "var(--muted-foreground)" }}>
             <span className="md:hidden">swipe up · </span>{items.length > 0 ? `${Math.min(index + 1, items.length)} / ${exhausted ? items.length : "∞"}` : "…"}
           </p>
         </div>
         <button onClick={onClose} aria-label="Close Rewind"
-          className="pointer-events-auto w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition-transform"
-          style={{ backgroundColor: "rgba(255,255,255,0.1)" }}>
-          <X size={18} color="#fff" />
+          className="tt-key pointer-events-auto w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition-transform"
+          style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 10%, transparent)" }}>
+          <X size={18} style={{ color: "var(--foreground)" }} />
         </button>
       </div>
 
@@ -420,14 +430,14 @@ export function Rewind({
         ))}
         {(loading || items.length === 0) && (
           <section className="h-full snap-start flex items-center justify-center">
-            {loading ? <Loader2 className="animate-spin" color="rgba(255,255,255,0.5)" /> :
-              <p className="text-sm" style={{ color: "rgba(255,255,255,0.5)" }}>No old notes yet. Come back in a few days.</p>}
+            {loading ? <Loader2 className="animate-spin" style={{ color: "var(--muted-foreground)" }} /> :
+              <p className="text-sm" style={{ color: "var(--muted-foreground)" }}>No old notes yet. Come back in a few days.</p>}
           </section>
         )}
         {exhausted && items.length > 0 && !loading && (
           <section className="h-full snap-start flex flex-col items-center justify-center gap-3 px-8 text-center">
-            <p className="text-2xl font-semibold" style={{ color: "#fff" }}>You&apos;ve seen it all.</p>
-            <p className="text-sm" style={{ color: "rgba(255,255,255,0.55)" }}>Every old note has passed by once. Write more and come back.</p>
+            <p className="text-2xl font-semibold" style={{ color: "var(--foreground)" }}>You&apos;ve seen it all.</p>
+            <p className="text-sm" style={{ color: "var(--muted-foreground)" }}>Every old note has passed by once. Write more and come back.</p>
           </section>
         )}
       </div>
@@ -436,20 +446,20 @@ export function Rewind({
       <div className="hidden md:flex absolute right-8 top-1/2 -translate-y-1/2 z-10 flex-col items-center gap-3">
         <button onClick={() => step(-1)} disabled={index === 0} aria-label="Previous note"
           className="w-11 h-11 rounded-full flex items-center justify-center transition-colors disabled:opacity-25 hover:bg-white/20"
-          style={{ backgroundColor: "rgba(255,255,255,0.1)" }}>
-          <ChevronUp size={20} color="#fff" />
+          style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 10%, transparent)" }}>
+          <ChevronUp size={20} style={{ color: "var(--foreground)" }} />
         </button>
-        <span className="text-[11px] tabular-nums" style={{ color: "rgba(255,255,255,0.5)" }}>
+        <span className="text-[11px] tabular-nums" style={{ color: "var(--muted-foreground)" }}>
           {items.length ? Math.min(index + 1, items.length) : 0}
         </span>
         <button onClick={() => step(1)} disabled={exhausted && index >= items.length} aria-label="Next note"
           className="w-11 h-11 rounded-full flex items-center justify-center transition-colors disabled:opacity-25 hover:bg-white/20"
-          style={{ backgroundColor: "rgba(255,255,255,0.1)" }}>
-          <ChevronDown size={20} color="#fff" />
+          style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 10%, transparent)" }}>
+          <ChevronDown size={20} style={{ color: "var(--foreground)" }} />
         </button>
       </div>
       <p className="hidden md:block absolute bottom-4 inset-x-0 text-center text-[11px] pointer-events-none"
-        style={{ color: "rgba(255,255,255,0.35)" }}>
+        style={{ color: "var(--muted-foreground)" }}>
         scroll or ↑ ↓ to browse · esc to close
       </p>
     </div>

@@ -72,14 +72,23 @@ docker compose restart
 
 ## Backing Up the Database
 
-```bash
-cp /home/ardi/think_tank/notes.db /home/ardi/think_tank/notes.db.bak
+The database is `data/notes.db`, and `data/` is mounted into the API container.
+It runs in write-ahead mode, so don't `cp` the file while the app is running;
+take a snapshot that includes the log:
 
-# The DB is mounted into containers at /app/notes.db via absolute path:
-# /home/ardi/think_tank/notes.db:/app/notes.db
+```bash
+cd /home/ardi/Projects/think_tank
+sqlite3 data/notes.db ".backup backups/notes-$(date +%F_%H%M).db"
 ```
 
-The DB is a plain file on the host — no special Docker steps needed.
+`/home/ardi/Projects/backup.sh` (cron, twice daily) does the same, compresses it
+with `xz` and uploads it. To restore one, download and unpack it, then check it:
+
+```bash
+rclone copy think_tank:projects/think_tank/db/notes_<timestamp>.db.xz backups/
+unxz backups/notes_<timestamp>.db.xz
+sqlite3 backups/notes_<timestamp>.db "PRAGMA integrity_check;"
+```
 
 ---
 

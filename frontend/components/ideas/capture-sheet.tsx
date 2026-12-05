@@ -15,7 +15,8 @@ import { createCapsule, createIdea } from "@/lib/api";
 import { TagChips } from "@/components/tags/tag-chips";
 import { useTags } from "@/lib/hooks/use-tags";
 import type { Tag } from "@/lib/types";
-import { Camera, Pencil, Video, X, Mic, Square, Play, Pause, ImagePlus, Plus, Lock } from "lucide-react";
+import { Camera, Pencil, Video, X, Mic, Square, Play, Pause, ImagePlus, Plus, Lock, Paperclip, Music2, FileText } from "lucide-react";
+import { ATTACH_ACCEPT, attachmentKind } from "@/lib/media";
 import { CAPSULE_OPTIONS, prettyDay, unlockDate } from "@/lib/capsule";
 import { toast } from "sonner";
 import { haptics } from "@/lib/haptics";
@@ -219,6 +220,7 @@ export function CaptureSheet({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const uploadToastIdRef = useRef<string | number | undefined>(undefined);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -260,8 +262,8 @@ export function CaptureSheet({
     if (rejected > 0) {
       toast.error(
         accepted.length
-          ? `Skipped ${rejected} file${rejected > 1 ? "s" : ""} — only images and videos can be attached`
-          : "Only images and videos can be attached",
+          ? `Skipped ${rejected} file${rejected > 1 ? "s" : ""}: that kind of file can't be attached`
+          : "That kind of file can't be attached. Photos, videos, audio, PDFs and documents can.",
       );
     }
     if (accepted.length === 0) return false;
@@ -747,7 +749,7 @@ export function CaptureSheet({
               <button
                 onClick={() => onOpenChange(false)}
                 aria-label="Close"
-                className="tap w-7 h-7 rounded-full flex items-center justify-center"
+                className="tt-x tap w-7 h-7 rounded-full flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <X size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -787,7 +789,8 @@ export function CaptureSheet({
           {(files.length > 0 || sketchBlob) && (
             <div className="flex gap-2.5 overflow-x-auto pt-1.5 pb-1 -mx-4 px-4 snap-x">
               {files.map((f) => {
-                const isImage = f.file.type.startsWith("image/");
+                const kind = attachmentKind(f.file);
+                const isImage = kind === "image";
                 return (
                   <div
                     key={f.url}
@@ -797,6 +800,14 @@ export function CaptureSheet({
                       style={{ backgroundColor: "var(--card)", boxShadow: "0 0 0 1px var(--border), 0 6px 16px -8px rgba(0,0,0,0.35)" }}>
                       {isImage ? (
                         <AttachmentImage src={f.url} name={f.file.name} />
+                      ) : kind === "audio" || kind === "file" ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-2 text-center"
+                          style={{ color: "var(--foreground)" }}>
+                          {kind === "audio" ? <Music2 size={22} /> : <FileText size={22} />}
+                          <span className="text-[10px] leading-tight line-clamp-2 break-all" style={{ color: "var(--muted-foreground)" }}>
+                            {f.file.name}
+                          </span>
+                        </div>
                       ) : (
                         <>
                           {/* #t= makes iOS paint the first frame instead of a black box */}
@@ -852,7 +863,7 @@ export function CaptureSheet({
           {files.length === 0 && !sketchBlob && (
             <p className="hidden [@media(pointer:fine)]:flex items-center gap-1.5 -mt-2 text-[11px]"
               style={{ color: "var(--muted-foreground)" }}>
-              <ImagePlus size={12} /> Drag images here or paste with ⌘V
+              <ImagePlus size={12} /> Drag photos, audio or documents here, or paste with ⌘V
             </p>
           )}
 
@@ -909,6 +920,7 @@ export function CaptureSheet({
               { label: "Photo", icon: Camera, action: () => fileInputRef.current?.click() },
               { label: "Sketch", icon: Pencil, action: onSketchOpen },
               { label: "Video", icon: Video, action: () => videoInputRef.current?.click() },
+              { label: "File", icon: Paperclip, action: () => attachInputRef.current?.click() },
               {
                 label: recording ? "Stop" : "Voice",
                 icon: recording ? Square : Mic,
@@ -926,7 +938,7 @@ export function CaptureSheet({
               <button
                 key={label}
                 onClick={action}
-                className="flex-1 flex flex-col items-center gap-1.5 py-3 rounded-xl"
+                className="tt-tool flex-1 flex flex-col items-center gap-1.5 py-3 rounded-xl"
                 style={{
                   backgroundColor: active ? (accent ? "color-mix(in oklab, var(--primary) 15%, transparent)" : "rgba(239,68,68,0.15)") : "var(--card)",
                   border: `1px solid ${active ? (accent ? "var(--primary)" : "#ef4444") : "var(--border)"}`,
@@ -979,12 +991,14 @@ export function CaptureSheet({
 
           <input ref={fileInputRef} type="file" accept="image/*,image/heic,image/heif" multiple onChange={handleFileSelect} className="hidden" />
           <input ref={videoInputRef} type="file" accept="video/*" onChange={handleFileSelect} className="hidden" />
+          {/* Music, mixes, PDFs, Markdown and other documents */}
+          <input ref={attachInputRef} type="file" accept={ATTACH_ACCEPT} multiple onChange={handleFileSelect} className="hidden" />
 
           {/* Save */}
           <button
             onClick={handleSave}
             disabled={!canSave}
-            className="w-full py-3.5 rounded-xl text-sm font-semibold"
+            className="tt-primary w-full py-3.5 rounded-xl text-sm font-semibold"
             style={{
               backgroundColor: canSave ? "var(--foreground)" : "var(--muted)",
               color: canSave ? "var(--background)" : "var(--muted-foreground)",

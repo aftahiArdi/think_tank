@@ -50,9 +50,9 @@ function IdeaPreview({ idea, label }: { idea: Idea; label: string }) {
       >
         {idea.content || (idea.has_media ? "Photo / media" : "Empty idea")}
       </p>
-      {idea.has_media && idea.media.length > 0 && idea.media[0].media_type !== "video" && (
+      {idea.media.find((m) => m.media_type === "image" || m.media_type === "sketch") && (
         <img
-          src={thumbUrl(idea.media[0].url, 1080)}
+          src={thumbUrl(idea.media.find((m) => m.media_type === "image" || m.media_type === "sketch")!.url, 1080)}
           alt=""
           decoding="async"
           className="w-full h-32 rounded-lg object-cover mt-2"
@@ -145,7 +145,7 @@ export function Flashback(_props: FlashbackProps) {
       {wrappedMonth && (
         <button
           onClick={() => openReflect({ type: "wrapped" })}
-          className="w-full flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left active:scale-[0.99] transition-transform"
+          className="tt-banner w-full flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left active:scale-[0.99] transition-transform"
           style={{ background: "linear-gradient(120deg, #3b0764, #1e1b4b)", color: "#fff" }}
         >
           <Sparkles size={18} />
@@ -160,7 +160,7 @@ export function Flashback(_props: FlashbackProps) {
       {/* On This Day */}
       {hasFlashbacks && currentFlashback && (
         <div
-          className="rounded-2xl px-4 py-3.5"
+          className="tt-panel rounded-2xl px-4 py-3.5"
           style={{
             backgroundColor: "var(--card)",
             border: "1px solid var(--border)",
@@ -176,7 +176,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i - 1 + flashbackIdeas.length) % flashbackIdeas.length)
                 }
-                className="tap w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tt-arrow tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronLeft size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -188,7 +188,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i + 1) % flashbackIdeas.length)
                 }
-                className="tap w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tt-arrow tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronRight size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -201,7 +201,7 @@ export function Flashback(_props: FlashbackProps) {
       {/* Random idea — only shown if the server has at least one old idea */}
       {(randomIdea || randomLoading) && (
         <div
-          className="rounded-2xl px-4 py-3.5"
+          className="tt-panel rounded-2xl px-4 py-3.5"
           style={{
             backgroundColor: "var(--card)",
             border: "1px solid var(--border)",
@@ -216,7 +216,7 @@ export function Flashback(_props: FlashbackProps) {
               <button
                 onClick={shuffle}
                 disabled={randomLoading}
-                className="flex items-center gap-1.5 mt-3 pt-2 w-full justify-center disabled:opacity-60"
+                className="tt-resurface flex items-center gap-1.5 mt-3 pt-2 w-full justify-center disabled:opacity-60"
                 style={{ borderTop: "1px solid var(--border)" }}
               >
                 {randomLoading ? (
@@ -233,7 +233,7 @@ export function Flashback(_props: FlashbackProps) {
             <button
               onClick={shuffle}
               disabled={randomLoading}
-              className="flex items-center justify-center gap-2 w-full py-2 disabled:opacity-60"
+              className="tt-resurface flex items-center justify-center gap-2 w-full py-2 disabled:opacity-60"
             >
               {randomLoading ? (
                 <Loader2 size={16} className="animate-spin" style={{ color: "var(--muted-foreground)" }} />
