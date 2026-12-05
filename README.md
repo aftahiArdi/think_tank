@@ -92,7 +92,19 @@ Both services run as Docker containers via Docker Compose.
 
 1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
 2. **Device token:** a second signed token kept in app storage, exchanged for fresh cookies if iOS drops them.
-3. **Internal API key:** Flask trusts the user named by the proxy only when the request also carries `INTERNAL_API_KEY`. The capture and todo endpoints used by Shortcuts (`POST /ideas`, `/upload`, `/add_note`, `/add_todo`, `/complete_todo`, `/delete_todo`, `GET /list_todos`) work without it, so keep port 6000 off the public internet.
+3. **Internal API key:** Flask runs inside the Docker network. The Next.js API verifies the login cookie before forwarding a user identity with `INTERNAL_API_KEY`. Capture clients use their own account-bound credential.
+
+### Shortcuts and other capture clients
+
+Issue a separate credential per device or integration:
+
+```bash
+docker compose exec flask python capture_credentials.py issue YOUR_USERNAME "iPhone Shortcut"
+```
+
+Use the printed `Authorization: Bearer …` value as the request header in the client. Point the client at your Think Tank HTTPS origin with `POST /api/flask/ideas` for JSON with a `content` field, or `POST /api/flask/upload` for multipart `idea_id` and `file` fields. The older JSON capture format also works at `POST /api/flask/add_note`. The credential selects the account and can only create notes or attach files to that account's notes. Replace any previous `:6000` URLs in existing clients when deploying.
+
+Keep the printed token private and save the credential ID for revocation. To revoke it, run `docker compose exec flask python capture_credentials.py revoke CREDENTIAL_ID`. The legacy shared to-do endpoints are available only to trusted internal services.
 4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
 
 ## Prerequisites
@@ -144,7 +156,7 @@ cd think_tank
 
 Services:
 - Frontend: `http://localhost:3004`
-- API: `http://localhost:6000`
+- API (Docker network): `http://flask:6000`
 
 **Common operations:**
 
@@ -181,7 +193,7 @@ mkdir -p uploads
 
 # Start the API (use the same INTERNAL_API_KEY for the frontend)
 export INTERNAL_API_KEY=<same as .env>
-gunicorn -b 0.0.0.0:6000 -w 1 --threads 4 --preload app:app
+gunicorn -b 127.0.0.1:6000 -w 1 --threads 4 --preload app:app
 # or for hot reload during dev:
 # FLASK_APP=app.py flask run --port 6000
 ```
@@ -315,7 +327,7 @@ SQLite at `notes.db` (bind-mounted, never commit). WAL mode enabled.
 
 ## API conventions
 
-All browser→Flask calls go through the Next.js proxy at `/api/flask/*`. Never call Flask directly from the browser. Direct access (iOS Shortcuts, cron) hits port 6000 on the host.
+Browser and capture-client requests go through the Next.js proxy at `/api/flask/*`. Private uploads and thumbnails require current access on every request.
 
 ## Key files
 

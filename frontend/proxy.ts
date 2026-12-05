@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { captureAuthorization } from "@/lib/capture-auth";
 import {
   AUTH_COOKIE,
   USER_COOKIE,
@@ -12,6 +13,7 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (
+    captureAuthorization(request, pathname) ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
     pathname === "/manifest.json" ||

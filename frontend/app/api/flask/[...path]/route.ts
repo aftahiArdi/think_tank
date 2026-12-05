@@ -3,6 +3,8 @@ import http from "node:http";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
+import { AUTH_COOKIE, verifyToken } from "@/lib/auth-token";
+import { captureAuthorization } from "@/lib/capture-auth";
 
 const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
@@ -46,14 +48,19 @@ async function proxy(req: NextRequest) {
   const ct = req.headers.get("content-type");
   if (ct) headers["content-type"] = ct;
 
-  // Forward user identity injected by middleware
-  const user = req.headers.get("x-think-tank-user");
-  if (!user) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const authorization = captureAuthorization(req, req.nextUrl.pathname);
+  if (authorization) {
+    // Flask validates this credential and resolves its account.
+    headers.authorization = authorization;
+  } else {
+    const token = req.cookies.get(AUTH_COOKIE);
+    const user = token ? (await verifyToken(token.value))?.username : undefined;
+    if (!user) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    headers["x-think-tank-user"] = user;
+    headers["x-internal-key"] = process.env.INTERNAL_API_KEY || "";
   }
-  headers["x-think-tank-user"] = user;
-  // Proves to Flask that this request came through the cookie check in proxy.ts.
-  headers["x-internal-key"] = process.env.INTERNAL_API_KEY || "";
 
   const cl = req.headers.get("content-length");
   if (cl) headers["content-length"] = cl;
@@ -88,11 +95,7 @@ async function proxy(req: NextRequest) {
         const contentType = (res.headers["content-type"] as string) || "";
 
         if (BINARY_CONTENT_TYPE.test(contentType)) {
-          // Long-lived cache: uploads are immutable (ideaId-prefixed filenames never reuse).
-          // "private": media is per-user, so only the browser may cache it.
-          responseHeaders.set("cache-control", "private, max-age=31536000, immutable");
-          // Remove Next.js RSC vary headers — they fragment the browser media cache
-          responseHeaders.delete("vary");
+          responseHeaders.set("cache-control", "private, no-store");
 
           // Stream binary content (images, video) — no buffering
           const stream = new ReadableStream({

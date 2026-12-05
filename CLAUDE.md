@@ -38,7 +38,7 @@ docker logs think_tank_api --tail=50
 ```
 
 Frontend: http://localhost:3004 (also https://ardi.tail351339.ts.net via Tailscale Funnel)
-API: http://localhost:6000
+API (inside Docker): http://flask:6000
 
 ## Auth flow
 
@@ -48,7 +48,7 @@ Two-layer system:
 
 2. **Face ID lock** (client-side): `BiometricGate` in root layout wraps all pages. Uses WebAuthn to gate the app on each new PWA session. On success, sets `sessionStorage["tt-unlocked"] = "1"` — no server round trip. Clears when PWA is fully closed. The `/login` page also has a fallback password form via `PasswordGate`.
 
-3. **Internal key** (Next.js → Flask): the proxy route adds `X-Internal-Key` (`INTERNAL_API_KEY` in `.env`, passed to both containers). Flask rejects every request without it (`_require_internal_key` in `app.py`), **except** the direct-capture endpoints in `_OPEN_ENDPOINTS` (`/add_note`, `/add_todo`, `/list_todos`, `/complete_todo`, `/delete_todo`, `POST /ideas`, `POST /upload`) that the iOS Shortcut and MCP gateway call on port 6000. `X-Think-Tank-User` alone is no longer enough to read anything.
+3. **Internal key** (Next.js → Flask): the proxy verifies the login cookie and sends `X-Internal-Key` together with the verified username. The only alternatives to the internal key are account-bound credentials for `POST /ideas`, `POST /upload`, and `POST /add_note`. See the README for provisioning.
 
 The cookie is `v2.<username>.<expiry>.<hmac>` (`frontend/lib/auth-token.ts`). Pre-expiry cookies are upgraded in place until 2026-12-15, then rejected. Uploaded media is only served to the idea's owner, or to anyone signed in if the idea is on the shared feed.
 
@@ -115,7 +115,7 @@ frontend/
 
 All browser→Flask calls go through the Next.js proxy at `/api/flask/*`. Never call Flask directly from the browser. The proxy strips auth and forwards method/body/content-type.
 
-Flask runs on port 6000 internally. Direct access (iPhone Shortcuts, cron jobs) hits port 6000 on the host.
+Flask listens on the Docker network only. Shortcuts use the HTTPS frontend's scoped capture routes.
 
 ## Design principles
 

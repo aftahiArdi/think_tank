@@ -32,4 +32,3 @@ docker exec -it think_tank_api python create_users.py
 echo ""
 echo "=== Done ==="
 echo "App:  http://localhost:3004"
-echo "API:  http://localhost:6000"

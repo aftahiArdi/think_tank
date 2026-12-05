@@ -1,7 +1,4 @@
 const CACHE = 'tt-static-v1';
-// Resized upload thumbnails. Content never changes for a given URL, so they're
-// served cache-first from disk — scrolling back through the feed costs no network.
-const THUMB_CACHE = 'tt-thumbs-v1';
 // The app shell: the HTML for "/" so the PWA can still open with no signal.
 // It holds no user data (everything on screen is fetched client-side, and the
 // feed has its own localStorage snapshot), and it is only ever served when the
@@ -23,11 +20,11 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e =>
   e.waitUntil(
     (async () => {
-      // Drop retired caches (including the old tt-feed-v1 JSON cache).
+      // Drop retired caches, including private thumbnails from older workers.
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter(n => n !== CACHE && n !== THUMB_CACHE && n !== SHELL_CACHE)
+          .filter(n => n !== CACHE && n !== SHELL_CACHE)
           .map(n => caches.delete(n)),
       );
       await clients.claim();
@@ -69,16 +66,9 @@ self.addEventListener('fetch', e => {
   // Only handle same-origin GET requests
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
 
-  if (url.pathname.startsWith('/api/flask/uploads/thumb/')) {
-    e.respondWith(
-      caches.open(THUMB_CACHE).then(async cache => {
-        const cached = await cache.match(e.request);
-        if (cached) return cached;
-        const res = await fetch(e.request);
-        if (res.ok) cache.put(e.request, res.clone());
-        return res;
-      }),
-    );
+  if (url.pathname.startsWith('/api/flask/uploads/')) {
+    // Recheck access every time, including URLs already in the browser HTTP cache.
+    e.respondWith(fetch(e.request, { cache: 'no-store' }));
     return;
   }
 

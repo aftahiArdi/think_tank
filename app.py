@@ -8,9 +8,10 @@ import re
 import threading
 import time
 import bcrypt as _bcrypt
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import capture_credentials
 
 # --- Timezone Setup ---
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
@@ -171,6 +172,8 @@ def init_db():
             created_at DATETIME NOT NULL
         )
     ''')
+
+    capture_credentials.ensure_schema(conn)
 
     # shared_feed table
     cursor.execute('''
@@ -372,7 +375,11 @@ def get_conn():
 
 
 def get_user_id():
-    """Read username from X-Think-Tank-User header, return user_id or None."""
+    """Resolve the verified capture credential or the internal proxy identity."""
+    if g.get('capture_user_id') is not None:
+        return g.capture_user_id
+    if not _has_internal_key():
+        return None
     username = request.headers.get('X-Think-Tank-User', '').strip().lower()
     if not username:
         return None
@@ -390,25 +397,10 @@ def get_user_id():
 
 
 # --- Internal key gate ---
-# The X-Think-Tank-User header is only an identity *claim*. It is trusted when the
-# caller also proves it is the Next.js frontend (which verified the login cookie)
-# by sending the shared INTERNAL_API_KEY. Port 6000 is published on the LAN and
-# tailnet, so without this anyone who can reach it could read or delete any
-# user's notes just by naming them.
 INTERNAL_API_KEY = os.environ.get('INTERNAL_API_KEY', '')
 
-# Append-only capture endpoints used by clients that talk to :6000 directly
-# (iOS Shortcut, MCP gateway) plus the legacy todo list. These stay reachable
-# without the key; nothing here can read ideas back.
-_OPEN_ENDPOINTS = frozenset({
-    ('POST', '/add_note'),
-    ('POST', '/add_todo'),
-    ('GET', '/list_todos'),
-    ('POST', '/complete_todo'),
-    ('POST', '/delete_todo'),
-    ('POST', '/ideas'),
-    ('POST', '/upload'),
-})
+_CAPTURE_PATHS = frozenset({'/add_note', '/ideas', '/upload'})
+_LEGACY_TODO_PATHS = frozenset({'/add_todo', '/list_todos', '/complete_todo', '/delete_todo'})
 
 
 def _has_internal_key() -> bool:
@@ -422,8 +414,21 @@ def _has_internal_key() -> bool:
 def _require_internal_key():
     if request.endpoint is None:  # unknown path: let Flask answer 404 (health probes rely on it)
         return None
-    if (request.method, request.path) in _OPEN_ENDPOINTS or _has_internal_key():
+    if _has_internal_key():
+        # These tables are global and only available to internal services.
+        if request.path in _LEGACY_TODO_PATHS and 'X-Think-Tank-User' in request.headers:
+            return jsonify({'error': 'Not found'}), 404
         return None
+    authorization = request.headers.get('Authorization')
+    if authorization and request.method == 'POST' and request.path in _CAPTURE_PATHS:
+        conn = get_conn()
+        try:
+            user_id = capture_credentials.capture_user(conn, authorization)
+        finally:
+            conn.close()
+        if user_id is not None:
+            g.capture_user_id = user_id
+            return None
     return jsonify({'error': 'Unauthorized'}), 401
 
 
@@ -502,6 +507,9 @@ def login():
 
 @app.route('/add_note', methods=['POST'])
 def add_note():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json()
     content = data.get('content')
 
@@ -511,7 +519,10 @@ def add_note():
     conn = get_conn()
     cursor = conn.cursor()
     vancouver_time = datetime.now(VANCOUVER_TZ).strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute('INSERT INTO ideas (content, timestamp) VALUES (?, ?)', (content, vancouver_time))
+    cursor.execute(
+        'INSERT INTO ideas (content, timestamp, user_id) VALUES (?, ?, ?)',
+        (content, vancouver_time, user_id),
+    )
     idea_id = cursor.lastrowid
     conn.commit()
     conn.close()
@@ -2762,6 +2773,7 @@ def _harden_upload_responses(response):
     # SVG. nosniff + a sandbox CSP stop it running script on the app's origin if
     # opened directly; images/video/audio embedded in pages are unaffected.
     if request.path.startswith('/uploads/'):
+        response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
     return response

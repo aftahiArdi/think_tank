@@ -13,7 +13,8 @@ export function thumbUrl(url: string, width: ThumbWidth): string {
   if (!url.startsWith(UPLOADS) || url.startsWith(UPLOADS + "avatars/")) return url;
   const path = url.slice(UPLOADS.length);
   if (!RESIZABLE.test(path)) return url;
-  return `${UPLOADS}thumb/${width}/${path}`;
+  // Old thumbnail URLs may still be in the browser's long-lived HTTP cache.
+  return `${UPLOADS}thumb/${width}/${path}?v=2`;
 }
 
 /** Start fetching an image before it's on screen (e.g. on tap, before navigation). */
