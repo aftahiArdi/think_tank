@@ -17,6 +17,10 @@ def test_admin_snapshot_privacy_activity_and_errors(tmp_path, monkeypatch):
         day = operations.datetime.now(operations.TZ).date().isoformat()
         operations.count_youtube_download(conn, day, 65536)
         operations.count_youtube_download(conn, day, 1024)
+        conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, shared_at TEXT)")
+        operations.ensure_publication_schema(conn.cursor())
+        conn.executemany("INSERT INTO shared_feed VALUES (?, ?)", [(1701, day), (1702, day)])
+        conn.execute("DELETE FROM shared_feed WHERE idea_id = 1702")
     (tmp_path / "uploads").mkdir()
 
     app = Flask(__name__)
@@ -56,6 +60,7 @@ def test_admin_snapshot_privacy_activity_and_errors(tmp_path, monkeypatch):
     data = response.json
     assert data["registeredUsers"] == 3
     assert data["youtubeToday"] == {"downloads": 2, "bytes": 66560}
+    assert data["publications"] == {"today": 2, "currentlyShared": 1}
     today, yesterday, *_ = data["days"]
     assert (today["active_users"], today["upload_bytes"], today["uploads"], today["errors"]) == (2, 1234, 1, 2)
     assert today["youtube"] == data["youtubeToday"]
@@ -67,6 +72,8 @@ def test_admin_snapshot_privacy_activity_and_errors(tmp_path, monkeypatch):
     assert (error["area"], error["status"], error["events"]) == ("Media", 503, 2)
     for private in ("private-account", "private-file", "secret-value", "synthetic-key", "fingerprint"):
         assert private not in response.get_data(as_text=True)
+    assert "1701" not in response.get_data(as_text=True)
+    assert "1702" not in response.get_data(as_text=True)
     with sqlite3.connect(tmp_path / "think_tank_metrics.sqlite3") as telemetry:
         assert telemetry.execute("SELECT COUNT(*) FROM daily_visitors").fetchone() == (2,)
         assert telemetry.execute("SELECT DISTINCT length(fingerprint) FROM daily_visitors").fetchall() == [(32,)]
@@ -90,3 +97,19 @@ def test_existing_finished_youtube_jobs_seed_totals_once():
         operations.count_youtube_download(db, "2026-12-05", 42)
         operations.ensure_youtube_schema(db.cursor())
         assert db.execute("SELECT * FROM ops_youtube_daily").fetchall() == [("2026-12-05", 3, 842)]
+
+
+def test_publications_backfill_and_count_one_share_per_idea_per_day():
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, shared_at TEXT)")
+        db.execute("INSERT INTO shared_feed VALUES (1, '2026-12-05 08:00:00')")
+        operations.ensure_publication_schema(db.cursor())
+        db.execute("DELETE FROM shared_feed WHERE idea_id = 1")
+        db.execute("INSERT INTO shared_feed VALUES (1, '2026-12-05 16:00:00')")
+        db.execute("DELETE FROM shared_feed WHERE idea_id = 1")
+        db.execute("INSERT INTO shared_feed VALUES (1, '2026-12-06 08:00:00')")
+        operations.ensure_publication_schema(db.cursor())
+        db.execute("DELETE FROM shared_feed WHERE idea_id = 1")
+        assert db.execute(
+            "SELECT day, COUNT(*) FROM ops_idea_publications GROUP BY day ORDER BY day"
+        ).fetchall() == [("2026-12-05", 1), ("2026-12-06", 1)]

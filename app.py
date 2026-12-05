@@ -388,6 +388,7 @@ def init_db():
 
     stickers.ensure_schema(cursor)
     operations.ensure_youtube_schema(cursor)
+    operations.ensure_publication_schema(cursor)
 
     # NOTE: Default category seeding removed — handled per-user by create_users.py
 

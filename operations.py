@@ -95,12 +95,51 @@ def count_youtube_download(conn, day, size):
     ''', (day, size))
 
 
-def _health(db, uploads, since):
+def ensure_publication_schema(cursor):
+    existed = cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ops_idea_publications'"
+    ).fetchone()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS ops_idea_publications (
+            day TEXT NOT NULL,
+            idea_id INTEGER NOT NULL,
+            PRIMARY KEY (day, idea_id)
+        ) WITHOUT ROWID
+    ''')
+    cursor.execute('''
+        CREATE TRIGGER IF NOT EXISTS ops_idea_published
+        AFTER INSERT ON shared_feed
+        WHEN date(NEW.shared_at) IS NOT NULL
+        BEGIN
+            INSERT INTO ops_idea_publications (day, idea_id)
+            VALUES (substr(NEW.shared_at, 1, 10), NEW.idea_id)
+            ON CONFLICT(day, idea_id) DO NOTHING;
+        END
+    ''')
+    if not existed:
+        cursor.execute('''
+            INSERT OR IGNORE INTO ops_idea_publications (day, idea_id)
+            SELECT substr(shared_at, 1, 10), idea_id FROM shared_feed
+            WHERE date(shared_at) IS NOT NULL
+        ''')
+
+
+def _health(db, uploads, since, today):
+    publications = None
     try:
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
             registered_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             youtube = {day: {"downloads": count, "bytes": size} for day, count, size in conn.execute(
                 "SELECT day, downloads, saved_bytes FROM ops_youtube_daily WHERE day >= ?", (since,))}
+            try:
+                publications = {
+                    "today": conn.execute(
+                        "SELECT COUNT(*) FROM ops_idea_publications WHERE day = ?", (today,)
+                    ).fetchone()[0],
+                    "currentlyShared": conn.execute("SELECT COUNT(*) FROM shared_feed").fetchone()[0],
+                }
+            except sqlite3.Error:
+                pass  # A database awaiting the publication migration still reports its other metrics.
     except sqlite3.Error:
         registered_users = None
         youtube = None
@@ -117,7 +156,7 @@ def _health(db, uploads, since):
         "database": "healthy" if registered_users is not None else "unavailable",
         "storage": storage_status,
         "storageFreePercent": free_percent,
-    }, registered_users, youtube
+    }, registered_users, youtube, publications
 
 
 def register(app, db_path, internal_key, has_internal_key):
@@ -204,10 +243,11 @@ def register(app, db_path, internal_key, has_internal_key):
 
         now = datetime.now(TZ)
         days = [(now.date() - timedelta(days=offset)).isoformat() for offset in range(7)]
-        health, registered_users, youtube = _health(db, uploads, days[-1])
+        health, registered_users, youtube, publications = _health(db, uploads, days[-1], days[0])
         daily_youtube = {day: youtube.get(day, {"downloads": 0, "bytes": 0}) for day in days} if youtube is not None else {}
         payload = {"observedAt": now.isoformat(), "health": health, "registeredUsers": registered_users,
-                   "youtubeToday": daily_youtube.get(days[0]), "startedAt": None, "days": [], "recentErrors": []}
+                   "youtubeToday": daily_youtube.get(days[0]), "publications": publications,
+                   "startedAt": None, "days": [], "recentErrors": []}
         try:
             prepare(days[0])
             with closing(connect()) as conn:

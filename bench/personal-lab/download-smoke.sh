@@ -14,13 +14,13 @@ cleanup() {
 }
 trap cleanup EXIT
 d create --rm --name "$api" --network "$name" --network-alias flask \
-  -e INTERNAL_API_KEY="$key" -e MUSIC_USERS=collector "${TT_LAB_API_IMAGE:-tt-speed-lab-api:baseline}" \
+  -e INTERNAL_API_KEY="$key" -e MUSIC_USERS=collector -e THINK_TANK_ADMINS=collector "${TT_LAB_API_IMAGE:-tt-speed-lab-api:baseline}" \
   gunicorn -b 0.0.0.0:6000 -w 2 --threads 2 --preload merged_music_lab:application >/dev/null
 d cp "$here/mock-music.py" "$api":/app/merged_music_lab.py
 d start "$api" >/dev/null
 d run --rm -d --name "$web" --network "$name" -p 127.0.0.1::3004 \
   -e PORT=3004 -e HOSTNAME=0.0.0.0 -e API_URL=http://flask:6000 \
-  -e INTERNAL_API_KEY="$key" -e COOKIE_SECRET="$cookie" "${TT_LAB_WEB_IMAGE:-tt-speed-lab-web:baseline}" >/dev/null
+  -e INTERNAL_API_KEY="$key" -e COOKIE_SECRET="$cookie" -e THINK_TANK_ADMINS=collector "${TT_LAB_WEB_IMAGE:-tt-speed-lab-web:baseline}" >/dev/null
 export TT_SECURITY_ORIGIN="http://$(d port "$web" 3004/tcp)"
 export TT_LAB_PLAYWRIGHT="$lab_root/tools/node_modules/playwright"
 for _ in $(seq 1 20); do

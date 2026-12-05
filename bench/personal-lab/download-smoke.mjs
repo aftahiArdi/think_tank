@@ -140,6 +140,12 @@ try {
   await login(context, "reader");
   assert.deepEqual(await getThumb(), { status: 200, cache: "private, no-store" });
   assert.equal((await independentlySignedIn.request.delete(share)).status(), 200);
+  const admin = await independentlySignedIn.newPage();
+  await admin.goto(origin + "/admin");
+  const publications = admin.getByText("Ideas published today", { exact: true }).locator("..");
+  assert.equal(await publications.locator("dd").first().textContent(), "1");
+  assert.equal(await publications.locator("dd").last().textContent(), "0 currently shared to the feed");
+  await admin.close();
   assert.deepEqual(await getThumb(), { status: 404, cache: "private, no-store" });
   assert.equal((await context.request.get(origin + "/api/flask/list_todos")).status(), 404);
   await login(context, "collector");

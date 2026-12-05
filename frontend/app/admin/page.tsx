@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Activity, CloudUpload, Download, RotateCw, TriangleAlert, UserRoundPlus, Users } from "lucide-react";
+import { ArrowLeft, Activity, CloudUpload, Download, RotateCw, Share2, TriangleAlert, UserRoundPlus, Users } from "lucide-react";
 import { AUTH_COOKIE, verifyToken } from "@/lib/auth-token";
 
 export const metadata: Metadata = {
@@ -26,6 +26,7 @@ type Summary = {
   startedAt: string | null;
   registeredUsers: number | null;
   youtubeToday: YouTubeTotals | null;
+  publications: { today: number; currentlyShared: number } | null;
   health: {
     database: Status;
     storage: Status;
@@ -103,6 +104,7 @@ export default async function AdminPage() {
   const today = summary?.days[0];
   const health = summary?.health;
   const youtube = summary?.youtubeToday;
+  const publications = summary?.publications;
   const checks: { name: string; status: Status; detail?: string }[] = [
     { name: "Web app", status: "healthy" },
     { name: "API", status: summary ? "healthy" : "unavailable" },
@@ -119,6 +121,8 @@ export default async function AdminPage() {
       icon: CloudUpload },
     { title: "YouTube downloads today", value: count(youtube?.downloads),
       detail: youtube ? count(youtube.bytes) + " bytes saved" : "Awaiting metrics", icon: Download },
+    { title: "Ideas published today", value: count(publications?.today),
+      detail: publications ? count(publications.currentlyShared) + " currently shared to the feed" : "Awaiting metrics", icon: Share2 },
     { title: "API errors today", value: count(today?.errors), detail: "Server responses with a 5xx status", icon: TriangleAlert },
   ];
 
