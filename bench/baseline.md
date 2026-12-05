@@ -57,3 +57,13 @@ c= 25    415 req/s p50=   45.5 p95=  142.6 p99=  189.9ms errors=0
 c= 50    419 req/s p50=   94.2 p95=  255.5 p99=  297.4ms errors=0
 ```
 `/stats/overview` single request: 62.0 ms before, 27.9 ms after (container); 51.9 → 20.9 ms on the host, identical JSON.
+
+## Deployed image (2026-12-04, about 22:45), -w 4 --threads 4, single run
+```
+c=  1    103 req/s p50=    6.0 p95=   24.7 p99=   34.3ms errors=0
+c=  5    288 req/s p50=   11.8 p95=   45.4 p99=   73.8ms errors=0
+c= 10    267 req/s p50=   24.3 p95=  112.5 p99=  176.2ms errors=0
+c= 25    351 req/s p50=   54.8 p95=  160.4 p99=  210.4ms errors=0
+c= 50    362 req/s p50=  129.4 p95=  234.9 p99=  280.2ms errors=0
+```
+Memory shortly after restart: API 165 MiB.
