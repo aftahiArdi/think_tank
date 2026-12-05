@@ -89,3 +89,7 @@ All under the SIL Open Font License 1.1 (https://openfontlicense.org), served fr
 - cinzel-600.woff2: Cinzel, by Natanael Gama, The Cinzel Project Authors (via Fontsource), SIL OFL 1.1. Void headings.
 - overpass-400.woff2, overpass-700.woff2: Overpass, The Overpass Project Authors / Red Hat (via Fontsource), SIL OFL 1.1. Lookout.
 - iOS 6, Braun (Helvetica Neue) and Snow Leopard (Lucida Grande) name Apple's system fonts and ship no font files: those fonts are licensed with Apple devices and cannot be redistributed.
+
+## Archivo (Brutalist theme), `fonts/archivo-var.woff2`
+
+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo). Licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). Subset to Latin and converted to WOFF2.

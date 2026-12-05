@@ -13,6 +13,7 @@ from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from create_users import DEFAULT_CATEGORIES
+import operations
 import shared_state
 import stickers
 from locks import file_lock
@@ -383,6 +384,7 @@ def init_db():
     ''')
 
     stickers.ensure_schema(cursor)
+    operations.ensure_youtube_schema(cursor)
 
     # NOTE: Default category seeding removed — handled per-user by create_users.py
 
@@ -417,7 +419,10 @@ def get_user_id():
     cursor.execute('SELECT id FROM users WHERE username = ?', (username,))
     row = cursor.fetchone()
     conn.close()
-    return row[0] if row else None
+    if row is not None:
+        g.operations_actor = row[0]
+        return row[0]
+    return None
 
 
 # --- Internal key gate ---
@@ -456,6 +461,9 @@ def _require_internal_key():
     if (request.method, request.path) in _OPEN_ENDPOINTS or _has_internal_key():
         return None
     return jsonify({'error': 'Unauthorized'}), 401
+
+
+operations.register(app, DB_PATH, INTERNAL_API_KEY, _has_internal_key)
 
 
 def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
@@ -3078,6 +3086,7 @@ def upload_file():
 
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         file.save(filepath)
+        uploaded_bytes = os.path.getsize(filepath)
 
         if content_type == 'image/heic' and HEIC_SUPPORTED:
             jpeg_filename = os.path.splitext(stored_filename)[0] + '.jpg'
@@ -3133,6 +3142,7 @@ def upload_file():
         if media_type in ('image', 'sketch'):
             warm_thumbs(stored_filename)
 
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({
             'id': media_id,
             'filename': stored_filename,
@@ -3678,11 +3688,13 @@ def upload_avatar():
             raw = filepath + '.heic'
             file.save(raw)
             try:
+                uploaded_bytes = os.path.getsize(raw)
                 convert_heic_to_jpeg(raw, filepath)
             finally:
                 os.remove(raw)
         else:
             file.save(filepath)
+            uploaded_bytes = os.path.getsize(filepath)
         conn = get_conn()
         cursor = conn.cursor()
         cursor.execute('UPDATE users SET avatar_filename = ? WHERE id = ?', (filename, user_id))
@@ -3690,6 +3702,7 @@ def upload_avatar():
         conn.close()
         import time
         avatar_url = f"/api/flask/uploads/avatars/{filename}?v={int(time.time())}"
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({'avatar_url': avatar_url}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500

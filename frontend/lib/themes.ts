@@ -51,4 +51,5 @@ export const THEMES: ThemeInfo[] = [
   { name: "aero", label: "Aero", bg: "#041a52", card: "#0a2a66", accent: "#20d0fc", group: "Retro", art: "/themes/aero-aquarium.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" } },
   { name: "aero-pool", label: "Aero Pool", bg: "#10382c", card: "#17463a", accent: "#6ff2c4", group: "Retro", art: "/themes/aero-pool.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" } },
   { name: "balatro", label: "Balatro", bg: "#1b3a31", card: "#2a3437", accent: "#fe5f55", group: "Games" },
+  { name: "brutalist", label: "Brutalist", bg: "#f3eedd", card: "#ffffff", accent: "#00c2cb", group: "Minimal", light: true },
 ];

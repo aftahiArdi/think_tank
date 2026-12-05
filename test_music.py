@@ -102,6 +102,7 @@ def test_download_attaches_an_m4a_to_the_note(cl, monkeypatch):
     assert track["artwork"] == None  # no cover in tests; never a remote URL
     assert sql("SELECT filename, media_type, file_size FROM idea_media") == [(name, "audio", 11)]
     assert sql("SELECT media_type, has_media FROM ideas WHERE id = 50") == [("audio", 1)]
+    assert sql("SELECT downloads, saved_bytes FROM ops_youtube_daily") == [(1, 11)]
     served = cl.get(f"/uploads/{name}", headers=ME)
     assert served.mimetype == "audio/mp4" and served.data == b"audio-bytes"
     part = cl.get(f"/uploads/{name}", headers={**ME, "Range": "bytes=0-4"})

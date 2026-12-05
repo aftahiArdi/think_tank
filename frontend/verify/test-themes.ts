@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
-const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css", "app/themes-brutalist.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
 const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky"];
 // Light themes added since: held to the same readability, not darkness.
-const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel"];
+const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist"];
 
 function vars(name: string): Record<string, string> {
   // A theme may have other one-line rules too: its colour block sets --background.

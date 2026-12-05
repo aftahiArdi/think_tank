@@ -139,7 +139,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
 
   return (
     <section className="h-full w-full snap-start snap-always flex flex-col md:justify-center px-5 md:px-0"
-      style={{ paddingTop: "max(76px, calc(env(safe-area-inset-top) + 64px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
+      style={{ paddingTop: "max(76px, calc(var(--tt-top-inset) + 64px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
       {/* Phone: fills the screen. Desktop: a centred card (see .tt-rewind-card). */}
       <div className="tt-rewind-card w-full max-w-lg mx-auto flex-1 min-h-0 flex flex-col">
         <div className="flex items-center gap-2 mb-2">
@@ -401,7 +401,7 @@ export function Rewind({
       role="dialog" aria-modal="true" aria-label="Rewind">
       {/* Top bar */}
       <div className="tt-header absolute top-0 inset-x-0 z-10 flex items-center justify-between px-4 pointer-events-none"
-        style={{ paddingTop: "max(14px, env(safe-area-inset-top))", paddingBottom: 8 }}>
+        style={{ paddingTop: "max(14px, var(--tt-top-inset))", paddingBottom: 8 }}>
         <div className="pointer-events-auto">
           <h2 className="tt-title inline-block text-[15px] font-bold tracking-tight"
             style={{ background: "linear-gradient(135deg, var(--foreground), var(--foreground))", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>

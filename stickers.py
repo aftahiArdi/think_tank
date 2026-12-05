@@ -13,7 +13,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request, send_from_directory
+from flask import Blueprint, g, jsonify, request, send_from_directory
 
 bp = Blueprint('stickers', __name__)
 
@@ -123,7 +123,8 @@ def add():
     if (request.content_length or 0) > MAX_BYTES:
         return jsonify({'error': 'That picture is over 15 MB.'}), 413
     file = request.files.get('file')
-    made = _prepare(file.read(MAX_BYTES + 1)) if file else None
+    uploaded = file.read(MAX_BYTES + 1) if file else b''
+    made = _prepare(uploaded) if uploaded else None
     if not made:
         return jsonify({'error': "That doesn't look like a picture we can use."}), 400
     data, width, height = made
@@ -145,6 +146,7 @@ def add():
             'INSERT INTO stickers (user_id, filename, width, height, created_at) VALUES (?, ?, ?, ?, ?)',
             (user_id, name, width, height, datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
         conn.commit()
+        g.uploaded_file_bytes = len(uploaded)
         return jsonify({'id': cur.lastrowid, 'url': _url(cur.lastrowid), 'width': width, 'height': height}), 201
     finally:
         conn.close()

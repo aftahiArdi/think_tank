@@ -125,7 +125,8 @@ export type ThemeName =
   | "retroism-dark"
   | "aero"
   | "aero-pool"
-  | "balatro";
+  | "balatro"
+  | "brutalist";
 
 export interface Mood {
   id: number;

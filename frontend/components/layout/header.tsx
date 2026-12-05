@@ -26,11 +26,6 @@ export function Header({
         backgroundColor: "var(--tt-header-bg, color-mix(in oklab, var(--background) 82%, transparent))",
         backdropFilter: "saturate(1.4) blur(16px)",
         WebkitBackdropFilter: "saturate(1.4) blur(16px)",
-        // The status bar's text only fills the top ~2/3 of the safe area on
-        // Dynamic Island phones (about 40 of 62px), so the full inset left an
-        // empty band above the title. 0.68x keeps ~15px clear of the clock there
-        // and still clears a classic 20px status bar (25.6px).
-        paddingTop: "calc(env(safe-area-inset-top) * 0.68 + 12px)",
         paddingBottom: 12,
       }}
     >

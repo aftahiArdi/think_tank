@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
 
+from operations import count_youtube_download
+
 bp = Blueprint('music', __name__)
 
 # YouTube (www, m, music, youtu.be) video links and Spotify track links, hosts
@@ -448,6 +450,8 @@ def _run(idea_id, user_id, username, key):
                     'palette = ?, updated_at = ? WHERE idea_id = ? AND track = ?',
                     (got['title'], got['artist'], got['artwork'], json.dumps(palette) if palette else None,
                      _now_utc(), idea_id, key))
+                if key.startswith('yt:'):
+                    count_youtube_download(conn, now[:10], size)
                 conn.commit()
         finally:
             conn.close()
