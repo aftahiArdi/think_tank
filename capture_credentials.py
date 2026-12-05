@@ -24,16 +24,16 @@ def _digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
-def capture_user(conn, authorization):
+def capture_identity(conn, authorization):
     match = re.fullmatch(r"Bearer ([a-f0-9]{64})", authorization, flags=re.IGNORECASE | re.ASCII)
     if not match:
         return None
     row = conn.execute(
-        """SELECT u.id FROM capture_credentials c
+        """SELECT u.id, u.username FROM capture_credentials c
            JOIN users u ON u.id = c.user_id WHERE c.digest = ?""",
         (_digest(match[1]),),
     ).fetchone()
-    return row[0] if row else None
+    return (row[0], row[1]) if row else None
 
 
 def issue(conn, username, label):

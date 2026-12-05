@@ -90,7 +90,7 @@ Both services run as Docker containers via Docker Compose.
 
 ## Auth flow
 
-1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
+1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. The `/api/flask` and `/api/whoami` handlers verify it again themselves. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
 2. **Device token:** a second signed token kept in app storage, exchanged for fresh cookies if iOS drops them.
 3. **Internal API key:** Flask runs inside the Docker network. The Next.js API verifies the login cookie before forwarding a user identity with `INTERNAL_API_KEY`. Capture clients use their own account-bound credential.
 
@@ -106,6 +106,22 @@ Use the printed `Authorization: Bearer …` value as the request header in the c
 
 Keep the printed token private and save the credential ID for revocation. To revoke it, run `docker compose exec flask python capture_credentials.py revoke CREDENTIAL_ID`. The legacy shared to-do endpoints are available only to trusted internal services.
 4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
+
+## Sign in with Google (optional)
+
+1. In Google Cloud Console, set up the Google Auth Platform (audience External, published) and create a **Web application** OAuth client.
+2. Add the redirect URI `<PUBLIC_URL>/api/auth/google/callback`.
+3. Set `PUBLIC_URL`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`, then `docker compose up -d`.
+
+Existing users sign in with their password and choose **Settings → Connect your Google account**. Accounts are matched by Google's account ID, never by email address. New accounts land on `/install`.
+
+Who can create an account:
+- Addresses listed in `GOOGLE_ALLOWED_EMAILS` (comma-separated) become **members**.
+- With `GOOGLE_SIGNUP=open`, anyone else becomes a **guest**. Guests and members never see each other's shared posts, media or avatars. Guests can't use the legacy todo endpoints and are limited to 100 MB per file (profile photos included), 500 MB of storage and 1000 changes a day; at most 10 sign up per day and `GOOGLE_MAX_GUESTS` (50) in total.
+
+Manage guests with `docker exec think_tank_api python manage_guests.py list|block <name>|unblock <name>`.
+
+Public pages (no sign-in): `/about` explains the app and its features, `/install` shows how to add it to a home screen.
 
 ## Prerequisites
 
@@ -323,7 +339,7 @@ SQLite at `notes.db` (bind-mounted, never commit). WAL mode enabled.
 | `ideas_fts` | FTS5 search index |
 | `capsules` | sealed time capsules and unlock dates |
 | `notify_settings` | per-user ntfy topic and nudge preferences |
-| `todo`, `completed_todo` | legacy todo list used by Shortcuts |
+| `todo`, `completed_todo` | legacy internal to-do list |
 
 ## API conventions
 

@@ -5,6 +5,7 @@ import os
 import random
 import secrets
 import re
+import tempfile
 import threading
 import time
 import bcrypt as _bcrypt
@@ -12,6 +13,11 @@ from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import capture_credentials
+from create_users import DEFAULT_CATEGORIES
+import operations
+import shared_state
+import stickers
+from locks import file_lock
 
 # --- Timezone Setup ---
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
@@ -108,8 +114,15 @@ def _ensure_tags_schema(cursor):
     )
 
 
+# The container points this into a mounted directory, so SQLite's -wal and -shm
+# files sit on the host beside the database. Mounting the .db file alone left
+# them inside the container.
+DB_PATH = os.environ.get('DB_PATH', 'notes.db')
+
+
 def init_db():
-    conn = sqlite3.connect('notes.db')
+    conn = sqlite3.connect(DB_PATH, timeout=15)  # notify.py runs this beside live workers
+    shared_state.ensure_schema(conn)
     cursor = conn.cursor()
 
     # Existing tables
@@ -174,6 +187,25 @@ def init_db():
     ''')
 
     capture_credentials.ensure_schema(conn)
+
+    # Google sign-in: which Google identity (the stable `sub`, never the email)
+    # opens which account. created_account marks users who have no password.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS google_accounts (
+            user_id INTEGER PRIMARY KEY,
+            google_sub TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL,
+            created_account INTEGER NOT NULL DEFAULT 0,
+            linked_at TEXT NOT NULL,
+            guest INTEGER NOT NULL DEFAULT 0,
+            blocked INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
+    cursor.execute("PRAGMA table_info(google_accounts)")
+    google_cols = [col[1] for col in cursor.fetchall()]
+    for col in ("guest", "blocked"):
+        if col not in google_cols:
+            cursor.execute(f"ALTER TABLE google_accounts ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
 
     # shared_feed table
     cursor.execute('''
@@ -251,6 +283,10 @@ def init_db():
         cursor.execute("ALTER TABLE ideas ADD COLUMN parent_id INTEGER")
     if "prompt" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN prompt TEXT")
+    # A reply written in an idea's thread lives inside that idea: it has a
+    # parent_id like any reply, and is also left out of the main feed.
+    if "in_thread" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN in_thread INTEGER NOT NULL DEFAULT 0")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_ideas_parent ON ideas(parent_id) "
         "WHERE parent_id IS NOT NULL"
@@ -318,6 +354,7 @@ def init_db():
         cursor.execute("ALTER TABLE users ADD COLUMN avatar_filename TEXT")
 
     # Enable WAL mode for better concurrent read performance (persists in the DB file)
+    conn.commit()  # the journal mode can't change inside a transaction (new databases)
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA wal_autocheckpoint=1000")
 
@@ -349,6 +386,9 @@ def init_db():
         )
     ''')
 
+    stickers.ensure_schema(cursor)
+    operations.ensure_youtube_schema(cursor)
+
     # NOTE: Default category seeding removed — handled per-user by create_users.py
 
     conn.commit()
@@ -359,13 +399,11 @@ def init_db():
 init_db()
 app = Flask(__name__)
 
-# In-memory cache: username → user_id (populated on first request per username)
-_user_id_cache: dict = {}
 
 
 def get_conn():
     """Return a SQLite connection with performance-optimised settings."""
-    conn = sqlite3.connect('notes.db')
+    conn = sqlite3.connect(DB_PATH, timeout=15)  # several workers: wait for a writer
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA cache_size=-16000")   # 16MB page cache per connection
@@ -376,24 +414,22 @@ def get_conn():
 
 def get_user_id():
     """Resolve the verified capture credential or the internal proxy identity."""
-    if g.get('capture_user_id') is not None:
-        return g.capture_user_id
+    if g.get('capture_identity') is not None:
+        return g.capture_identity[0]
     if not _has_internal_key():
         return None
     username = request.headers.get('X-Think-Tank-User', '').strip().lower()
     if not username:
         return None
-    if username in _user_id_cache:
-        return _user_id_cache[username]
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute('SELECT id FROM users WHERE username = ?', (username,))
     row = cursor.fetchone()
     conn.close()
-    user_id = row[0] if row else None
-    if user_id:
-        _user_id_cache[username] = user_id
-    return user_id
+    if row is not None:
+        g.operations_actor = row[0]
+        return row[0]
+    return None
 
 
 # --- Internal key gate ---
@@ -423,13 +459,16 @@ def _require_internal_key():
     if authorization and request.method == 'POST' and request.path in _CAPTURE_PATHS:
         conn = get_conn()
         try:
-            user_id = capture_credentials.capture_user(conn, authorization)
+            identity = capture_credentials.capture_identity(conn, authorization)
         finally:
             conn.close()
-        if user_id is not None:
-            g.capture_user_id = user_id
+        if identity is not None:
+            g.capture_identity = identity
             return None
     return jsonify({'error': 'Unauthorized'}), 401
+
+
+operations.register(app, DB_PATH, INTERNAL_API_KEY, _has_internal_key)
 
 
 def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
@@ -444,30 +483,14 @@ def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
 
 # --- Auth ---
 
-# Failed logins per username inside a sliding window. In-memory is enough:
-# gunicorn runs a single worker, and a restart clearing it is harmless.
-LOGIN_MAX_FAILURES = 8
-LOGIN_WINDOW_SECONDS = 600
-_login_failures: dict = {}
-_login_lock = threading.Lock()
-
-
-def _login_blocked(username: str) -> bool:
-    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
-    with _login_lock:
-        recent = [t for t in _login_failures.get(username, []) if t > cutoff]
-        if recent:
-            _login_failures[username] = recent
-        else:
-            _login_failures.pop(username, None)
-        return len(recent) >= LOGIN_MAX_FAILURES
-
-
-def _record_login_failure(username: str) -> None:
-    with _login_lock:
-        if len(_login_failures) > 10000:  # bound memory under a username spray
-            _login_failures.clear()
-        _login_failures.setdefault(username, []).append(time.monotonic())
+# Failed logins and guest counters live in the database (shared_state.py), so
+# every gunicorn worker sees the same numbers.
+def _shared(fn, *args):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        return fn(conn, *args)
+    finally:
+        conn.close()
 
 
 @app.route('/auth/login', methods=['POST'])
@@ -479,7 +502,7 @@ def login():
     if not username or not password:
         return jsonify({'error': 'Missing username or password'}), 400
 
-    if _login_blocked(username):
+    if _shared(shared_state.login_blocked, username, time.time()):
         return jsonify({'error': 'Too many attempts. Try again in a few minutes.'}), 429
 
     conn = get_conn()
@@ -489,18 +512,277 @@ def login():
     conn.close()
 
     if not row:
-        _record_login_failure(username)
+        _shared(shared_state.record_login_failure, username, time.time())
         return jsonify({'error': 'Invalid credentials'}), 401
 
     user_id, password_hash = row
     if not _bcrypt.checkpw(password.encode(), password_hash.encode()):
-        _record_login_failure(username)
+        _shared(shared_state.record_login_failure, username, time.time())
         return jsonify({'error': 'Invalid credentials'}), 401
 
-    with _login_lock:
-        _login_failures.pop(username, None)
+    _shared(shared_state.clear_login_failures, username)
 
     return jsonify({'username': username, 'user_id': user_id}), 200
+
+
+# --- Guests (open Google sign-up) ---
+# Anyone who signs themselves up is a "guest". Members (created on the server or
+# invited) and guests never see each other's shared posts, media or avatars, and
+# guests are capped so a stranger can't fill the disk.
+
+GUEST_FILE_BYTES = 100 * 1024 * 1024
+GUEST_STORAGE_BYTES = 500 * 1024 * 1024
+GUEST_AVATAR_BYTES = 100 * 1024 * 1024
+GUEST_BODY_BYTES = 200 * 1024
+GUEST_WRITES_PER_DAY = 1000
+GUESTS_PER_DAY = 10
+DEFAULT_MAX_GUESTS = 50
+_LEGACY_SHARED_PATHS = frozenset({'/add_note', '/add_todo', '/list_todos', '/complete_todo', '/delete_todo'})
+
+
+def _guest_sql(column: str) -> str:
+    """SQL for "is the user in `column` a guest" (0 or 1)."""
+    return f'COALESCE((SELECT guest FROM google_accounts WHERE user_id = {column}), 0)'
+
+
+def _guest_flags(where: str, value):
+    """(guest, blocked) for one user, matched by `where` (u.id or u.username)."""
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            f'SELECT g.guest, g.blocked FROM google_accounts g JOIN users u ON u.id = g.user_id WHERE {where} = ?',
+            (value,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if 'no such table' not in str(e):  # older test schemas; init_db always creates it
+            raise
+        row = None
+    finally:
+        conn.close()
+    return (bool(row[0]), bool(row[1])) if row else (False, False)
+
+
+def _is_guest(user_id) -> int:
+    return int(_guest_flags('u.id', user_id)[0])
+
+
+def _disk_used(username: str) -> int:
+    total = 0
+    for root in (os.path.join('uploads', username), os.path.join('uploads', '.thumbs', '240', username),
+                 os.path.join('uploads', '.thumbs', '1080', username)):
+        for folder, _, files in os.walk(root):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(folder, f))
+                except OSError:
+                    pass
+    return total
+
+
+@app.before_request
+def _limit_guests():
+    identity = g.get('capture_identity')
+    username = identity[1] if identity else request.headers.get('X-Think-Tank-User', '').strip().lower()
+    if not username or request.endpoint is None:
+        return None
+    guest, blocked = _guest_flags('u.username', username)
+    if blocked:
+        return jsonify({'error': 'This account is blocked'}), 403
+    if not guest:
+        return None
+    if request.path in _LEGACY_SHARED_PATHS:
+        return jsonify({'error': 'Not found'}), 404
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    today = datetime.now(VANCOUVER_TZ).date().isoformat()
+    if not _shared(shared_state.count_guest_write, username, today, GUEST_WRITES_PER_DAY):
+        return jsonify({'error': 'Daily limit reached. Try again tomorrow.'}), 429
+    length = request.content_length
+    if length is None and request.headers.get('Transfer-Encoding'):
+        return jsonify({'error': 'Content-Length required'}), 411
+    length = length or 0
+    limit = {'/upload': GUEST_FILE_BYTES, '/profile/avatar': GUEST_AVATAR_BYTES}.get(request.path, GUEST_BODY_BYTES)
+    if request.path == '/stickers':
+        limit = stickers.MAX_BYTES
+    if length > limit:
+        return jsonify({'error': 'Too large'}), 413
+    if request.path in ('/upload', '/stickers'):
+        held = _shared(shared_state.reserve, username, length, _disk_used(username),
+                       GUEST_STORAGE_BYTES, time.time())
+        if held is None:
+            return jsonify({'error': 'Storage limit reached'}), 413
+        g.reserved = held
+    return None
+
+
+@app.teardown_request
+def _release_guest_upload(_exc):
+    reserved = g.pop('reserved', None)
+    if reserved:
+        _shared(shared_state.release, reserved)
+
+
+# --- Google sign-in ---
+# The Next.js server does the OAuth exchange and passes the verified identity
+# here. These routes require X-Auth-Server, which the browser-facing /api/flask
+# proxy never forwards, so a signed-in user can't submit an identity of their own.
+
+def _google_identity():
+    """(sub, email) from the request body, or None unless Google verified the email."""
+    data = request.get_json(silent=True) or {}
+    sub = str(data.get('sub') or '').strip()
+    email = str(data.get('email') or '').strip().lower()
+    if not sub or '@' not in email or data.get('email_verified') is not True:
+        return None
+    return sub, email
+
+
+def _invited(email: str) -> bool:
+    allowed = os.environ.get('GOOGLE_ALLOWED_EMAILS', '')
+    return email in {e.strip().lower() for e in allowed.split(',') if e.strip()}
+
+
+def _free_username(cursor, email: str) -> str:
+    # Letters, digits and _ only: usernames go into cookies and upload paths.
+    base = re.sub(r'[^a-z0-9_]', '', email.split('@')[0])[:24] or 'user'
+    if base in ('avatars', 'thumbs'):
+        base = 'user'
+    name, n = base, 1
+    while cursor.execute('SELECT 1 FROM users WHERE username = ?', (name,)).fetchone():
+        n += 1
+        name = f'{base}{n}'
+    return name
+
+
+
+
+@app.before_request
+def _require_auth_server():
+    if request.path.startswith('/auth/google/') and request.headers.get('X-Auth-Server') != '1':
+        return jsonify({'error': 'Not found'}), 404
+    return None
+
+
+@app.route('/auth/google/login', methods=['POST'])
+def google_login():
+    identity = _google_identity()
+    if identity is None:
+        return jsonify({'error': 'Google did not verify this email'}), 403
+    sub, email = identity
+    with file_lock("google"):
+        conn = get_conn()
+        try:
+            cursor = conn.cursor()
+            row = cursor.execute(
+                'SELECT u.username, g.blocked FROM google_accounts g JOIN users u ON u.id = g.user_id '
+                'WHERE g.google_sub = ?', (sub,)).fetchone()
+            if row and row[1]:
+                return jsonify({'error': 'This account is blocked'}), 403
+            if row:
+                return jsonify({'username': row[0], 'created': False}), 200
+            # An email already linked under another identity is never matched by address.
+            taken = cursor.execute('SELECT 1 FROM google_accounts WHERE email = ?', (email,)).fetchone()
+            invited = _invited(email)
+            if taken or not (invited or os.environ.get('GOOGLE_SIGNUP', '').strip().lower() == 'open'):
+                return jsonify({'error': 'This Google account is not linked or invited'}), 403
+            if not invited:
+                total = cursor.execute('SELECT COUNT(*) FROM google_accounts WHERE guest = 1').fetchone()[0]
+                since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S')
+                recent = cursor.execute(
+                    'SELECT COUNT(*) FROM google_accounts WHERE guest = 1 AND linked_at > ?', (since,)).fetchone()[0]
+                max_guests = int(os.environ.get('GOOGLE_MAX_GUESTS') or DEFAULT_MAX_GUESTS)
+                if total >= max_guests or recent >= GUESTS_PER_DAY:
+                    return jsonify({'error': 'Sign-ups are full for now'}), 429
+            username = _free_username(cursor, email)
+            now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            # A random password nobody knows: the account is Google-only.
+            unusable = _bcrypt.hashpw(secrets.token_urlsafe(48).encode(), _bcrypt.gensalt()).decode()
+            cursor.execute('INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
+                           (username, unusable, now))
+            user_id = cursor.lastrowid
+            cursor.executemany(
+                'INSERT INTO categories (name, color, sort_order, user_id) VALUES (?, ?, ?, ?)',
+                [(name, color, order, user_id) for name, color, order in DEFAULT_CATEGORIES])
+            cursor.execute(
+                'INSERT INTO google_accounts (user_id, google_sub, email, created_account, linked_at, guest) '
+                'VALUES (?, ?, ?, 1, ?, ?)', (user_id, sub, email, now, int(not invited)))
+            conn.commit()
+            return jsonify({'username': username, 'created': True}), 200
+        finally:
+            conn.close()
+
+
+def _drop_empty_guest(conn, guest_id: int, claimant_id: int) -> bool:
+    """A member who tapped "Continue with Google" before connecting it gets a
+    stray guest account. Remove it, if it holds nothing, so they can link."""
+    if _is_guest(claimant_id):
+        return False
+    row = conn.execute('SELECT u.username FROM google_accounts g JOIN users u ON u.id = g.user_id '
+                       'WHERE g.user_id = ? AND g.guest = 1 AND g.blocked = 0', (guest_id,)).fetchone()
+    if not row:
+        return False
+    for table in ('ideas', 'moods', 'capsules', 'stickers'):
+        if conn.execute(f'SELECT 1 FROM {table} WHERE user_id = ? LIMIT 1', (guest_id,)).fetchone():
+            return False
+    conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (guest_id,))
+    conn.execute('DELETE FROM categories WHERE user_id = ?', (guest_id,))
+    conn.execute('DELETE FROM users WHERE id = ?', (guest_id,))
+    return True
+
+
+@app.route('/auth/google/link', methods=['POST'])
+def google_link():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    identity = _google_identity()
+    if identity is None:
+        return jsonify({'error': 'Google did not verify this email'}), 403
+    sub, email = identity
+    with file_lock("google"):
+        conn = get_conn()
+        try:
+            owner = conn.execute('SELECT user_id FROM google_accounts WHERE google_sub = ?', (sub,)).fetchone()
+            if owner and owner[0] != user_id and not _drop_empty_guest(conn, owner[0], user_id):
+                return jsonify({'error': 'That Google account is linked to someone else'}), 409
+            now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute(
+                'INSERT INTO google_accounts (user_id, google_sub, email, linked_at) VALUES (?, ?, ?, ?) '
+                'ON CONFLICT(user_id) DO UPDATE SET google_sub = excluded.google_sub, '
+                'email = excluded.email, linked_at = excluded.linked_at',
+                (user_id, sub, email, now))
+            conn.commit()
+            return jsonify({'email': email}), 200
+        finally:
+            conn.close()
+
+
+@app.route('/auth/google/status', methods=['GET'])
+def google_status():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    row = conn.execute('SELECT email, created_account FROM google_accounts WHERE user_id = ?',
+                       (user_id,)).fetchone()
+    conn.close()
+    return jsonify({'email': row[0] if row else None, 'can_unlink': bool(row) and not row[1]}), 200
+
+
+@app.route('/auth/google/link', methods=['DELETE'])
+def google_unlink():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_conn()
+    try:
+        row = conn.execute('SELECT created_account FROM google_accounts WHERE user_id = ?', (user_id,)).fetchone()
+        if row and row[0]:
+            return jsonify({'error': 'Google is the only way into this account'}), 400
+        conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (user_id,))
+        conn.commit()
+        return jsonify({'email': None}), 200
+    finally:
+        conn.close()
 
 
 # --- Legacy endpoints (iOS Shortcut / todo) ---
@@ -636,6 +918,44 @@ def delete_todo():
 # --- Ideas API ---
 
 ALLOWED_MIME_PREFIXES = ('image/', 'video/', 'audio/')
+# Documents are stored as media_type 'file' and only ever served as a download
+# (see _send_upload), never shown inside the app. Decided by extension, so a
+# client can't relabel one as an image to get it rendered.
+DOCUMENT_EXTS = frozenset({
+    'pdf', 'md', 'markdown', 'txt', 'rtf', 'csv', 'tsv', 'json',
+    'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+    'pages', 'numbers', 'key', 'epub', 'zip', '7z',
+})
+# The slim Python image doesn't know these, which made m4a (every voice memo)
+# go out as application/octet-stream.
+import mimetypes as _mimetypes  # noqa: E402
+for _ext, _type in (('.m4a', 'audio/mp4'), ('.flac', 'audio/flac'), ('.wav', 'audio/wav'),
+                    ('.ogg', 'audio/ogg'), ('.aif', 'audio/aiff'), ('.aiff', 'audio/aiff')):
+    _mimetypes.add_type(_type, _ext)
+
+
+import links as _links  # noqa: E402  one rule for "this note has a link"
+
+
+def _extension(filename: str) -> str:
+    return filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+
+
+# Photos, video and audio must have one of these extensions, and are served
+# with the type listed here: never the type the uploader claimed, and never one
+# guessed from an arbitrary name (evil.html labelled image/png would otherwise
+# go out as text/html on the app's own origin). SVG is left out on purpose: it
+# can carry script. Anything not listed is only ever served as a download.
+MEDIA_TYPES = {
+    'image': {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp',
+              'gif': 'image/gif', 'heic': 'image/heic', 'heif': 'image/heif'},
+    'video': {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm'},
+    'audio': {'m4a': 'audio/mp4', 'mp4': 'audio/mp4', 'mp3': 'audio/mpeg', 'aac': 'audio/aac',
+              'wav': 'audio/wav', 'flac': 'audio/flac', 'ogg': 'audio/ogg', 'opus': 'audio/ogg',
+              'webm': 'audio/webm', 'aif': 'audio/aiff', 'aiff': 'audio/aiff'},
+}
+
+
 MAX_FILE_SIZE = 500 * 1024 * 1024  # 500MB
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_FILE_SIZE
@@ -728,6 +1048,13 @@ def list_ideas():
         # cursor is layered on top of it for the page query only.
         range_where = ['i.user_id = ?']
         range_params = [user_id]
+        links_only = request.args.get('links') == '1'
+        if tag_id is None and not links_only:
+            # Thread replies live inside their idea. A tag or the Links filter
+            # (Search) finds them too, like text search does.
+            range_where.append('i.in_thread = 0')
+        if links_only:
+            range_where.append(_links.link_sql('i'))
         if tag_id is not None:
             # EXISTS rather than JOIN: no risk of duplicate rows, and it uses
             # idx_idea_tags_tag directly.
@@ -790,12 +1117,16 @@ def list_ideas():
                 })
 
         tags_by_idea = _tags_for_ideas(cursor, idea_ids)
+        thread_sizes = _thread_sizes(cursor, idea_ids)
         ideas = [
-            _serialize_idea(
-                row,
-                media_by_idea.get(row['id'], []),
-                tags_by_idea.get(row['id'], []),
-            )
+            {
+                **_serialize_idea(
+                    row,
+                    media_by_idea.get(row['id'], []),
+                    tags_by_idea.get(row['id'], []),
+                ),
+                'reply_count': thread_sizes.get(row['id'], 0),
+            }
             for row in ideas_rows
         ]
 
@@ -937,6 +1268,8 @@ def search_ideas_text():
                 'WHERE it.idea_id = i.id AND it.tag_id = ?)'
             )
             tag_params = (tag_id,)
+        if request.args.get('links') == '1':
+            tag_clause += ' AND ' + _links.link_sql('i')  # Search's Links filter
 
         conn = get_conn()
         conn.row_factory = sqlite3.Row
@@ -1025,7 +1358,7 @@ def ideas_day_counts():
     cursor.execute('''
         SELECT substr(timestamp, 1, 10) AS day, COUNT(*) AS n
         FROM ideas
-        WHERE user_id = ?
+        WHERE user_id = ? AND in_thread = 0
         GROUP BY day
     ''', (user_id,))
     counts = {row[0]: row[1] for row in cursor.fetchall()}
@@ -1113,7 +1446,7 @@ def random_idea():
         cursor.execute(
             """
             SELECT COUNT(*) FROM ideas
-            WHERE user_id = ? AND timestamp < datetime('now', ?)
+            WHERE user_id = ? AND timestamp < datetime('now', ?) AND in_thread = 0
             """,
             (user_id, f'-{exclude_hours} hours'),
         )
@@ -1133,6 +1466,7 @@ def random_idea():
             LEFT JOIN shared_feed sf ON sf.idea_id = i.id
             WHERE i.user_id = ?
               AND i.timestamp < datetime('now', ?)
+              AND i.in_thread = 0
             ORDER BY i.timestamp
             LIMIT 1 OFFSET ?
             """,
@@ -1191,6 +1525,7 @@ def on_this_day():
             WHERE i.user_id = ?
               AND strftime('%m-%d', i.timestamp) = strftime('%m-%d', 'now', 'localtime')
               AND date(i.timestamp) != date('now', 'localtime')
+              AND i.in_thread = 0
             ORDER BY i.timestamp DESC
             LIMIT 20
             """,
@@ -1220,6 +1555,7 @@ def on_this_day():
                 LEFT JOIN shared_feed sf ON sf.idea_id = i.id
                 WHERE i.user_id = ?
                   AND date(i.timestamp, 'localtime') < date('now', 'localtime', '-6 days')
+                  AND i.in_thread = 0
             )
             SELECT * FROM ranked
             WHERE rn = 1 AND weeks_ago BETWEEN 1 AND 52
@@ -1432,9 +1768,30 @@ def _reply_counts(cursor, ids):
     return {r[0]: r[1] for r in cursor.fetchall()}
 
 
+def _thread_sizes(cursor, ids):
+    """Replies at any depth under each of `ids`. Ids with none are absent."""
+    if not ids:
+        return {}
+    ph = ','.join('?' * len(ids))
+    cursor.execute(
+        f"""
+        WITH RECURSIVE t(root, id) AS (
+            SELECT parent_id, id FROM ideas WHERE parent_id IN ({ph})
+            UNION
+            SELECT t.root, i.id FROM ideas i JOIN t ON i.parent_id = t.id
+            WHERE i.parent_id IS NOT NULL
+        )
+        SELECT root, COUNT(*) FROM t GROUP BY root
+        """,
+        list(ids),
+    )
+    return {r[0]: r[1] for r in cursor.fetchall()}
+
+
 @app.route('/ideas/<int:idea_id>/thread', methods=['GET'])
 def idea_thread(idea_id):
-    """The note this one replied to (if any) and every reply written to it."""
+    """The note this one replied to (if any) and every reply under it, at any
+    depth, oldest first. The client builds the tree from each parent_id."""
     user_id = get_user_id()
     if user_id is None:
         return jsonify({'error': 'Unauthorized'}), 401
@@ -1447,8 +1804,17 @@ def idea_thread(idea_id):
         conn.close()
         return jsonify({'error': 'Not found'}), 404
     cursor.execute(
-        'SELECT id FROM ideas WHERE parent_id = ? AND user_id = ? ORDER BY timestamp',
-        (idea_id, user_id),
+        """
+        WITH RECURSIVE t(id) AS (
+            SELECT id FROM ideas WHERE parent_id = ? AND user_id = ?
+            UNION
+            SELECT i.id FROM ideas i JOIN t ON i.parent_id = t.id
+            WHERE i.parent_id IS NOT NULL AND i.user_id = ?
+        )
+        SELECT i.id FROM ideas i JOIN t ON t.id = i.id
+        WHERE i.id != ? ORDER BY i.timestamp, i.id
+        """,
+        (idea_id, user_id, user_id, idea_id),
     )
     reply_ids = [r[0] for r in cursor.fetchall()]
     want = reply_ids + ([row['parent_id']] if row['parent_id'] else [])
@@ -1510,7 +1876,7 @@ def ideas_rewind():
     cursor.execute(
         """
         SELECT id, substr(timestamp, 1, 10) AS day FROM ideas
-        WHERE user_id = ? AND timestamp < ?
+        WHERE user_id = ? AND timestamp < ? AND in_thread = 0
           AND (TRIM(COALESCE(content, '')) != '' OR has_media = 1)
         """,
         (user_id, cutoff),
@@ -1631,9 +1997,9 @@ def stats_overview():
         ts = r['timestamp']
         day = ts[:10]
         try:
-            dt = datetime.strptime(ts[:19], '%Y-%m-%d %H:%M:%S')
+            dt = datetime.fromisoformat(ts[:19])  # several times faster than strptime
         except ValueError:
-            dt = datetime.strptime(day, '%Y-%m-%d')
+            dt = datetime.fromisoformat(day)
         w = _word_count(r['content'])
         total_words += w
         cell = days.setdefault(day, [0, 0])
@@ -1649,7 +2015,7 @@ def stats_overview():
         prompts += 1 if r['prompt'] else 0
         stamps.append(dt)
 
-    active = sorted(datetime.strptime(d, '%Y-%m-%d').date() for d in days)
+    active = sorted(date.fromisoformat(d) for d in days)
     active_set = set(active)
 
     # Daily streak: counts back from today, or from yesterday if today is empty.
@@ -1900,7 +2266,7 @@ def open_due_capsules(conn, user_id=None):
     cur.execute('BEGIN IMMEDIATE')
     rows = cur.execute(q, args).fetchall()
     for r in rows:
-        label = f"📬 Time capsule, sealed {_pretty_date(r['created_at'])}"
+        label = f"Time capsule, sealed {_pretty_date(r['created_at'])}"
         prompt = f"{label} · {r['prompt']}"[:500] if r['prompt'] else label
         cur.execute(
             'INSERT INTO ideas (content, timestamp, user_id, prompt) VALUES (?, ?, ?, ?)',
@@ -2076,7 +2442,7 @@ def notify_test():
     conn.close()
     if not r or not r['topic']:
         return jsonify({'error': 'Turn notifications on first.'}), 400
-    ok = ntfy_send(r['topic'], 'Think Tank', 'Notifications are working ✍️', click=APP_URL)
+    ok = ntfy_send(r['topic'], 'Think Tank', 'Notifications are working.', click=APP_URL)
     return (jsonify({'ok': True}), 200) if ok else (jsonify({'error': 'Could not reach ntfy.'}), 502)
 
 
@@ -2161,6 +2527,8 @@ def create_idea():
             conn.close()
             return jsonify({'error': 'Unknown category.'}), 400
 
+        in_thread = 1 if parent_id is not None and data.get('thread') is True else 0
+
         def _already_saved():
             cursor.execute(
                 'SELECT id, latitude, longitude, location_name FROM ideas '
@@ -2182,9 +2550,9 @@ def create_idea():
         vancouver_time = _capture_timestamp(data.get('captured_at') if client_id else None)
         try:
             cursor.execute(
-                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id, parent_id, prompt) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id, parent_id, prompt)
+                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id, parent_id, prompt, in_thread) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id, parent_id, prompt, in_thread)
             )
         except sqlite3.IntegrityError:
             # Two copies of the same capture raced; the unique index let one in.
@@ -2457,6 +2825,38 @@ def delete_mood(mood_id):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/ideas/<int:idea_id>/location', methods=['PUT'])
+def fill_idea_location(idea_id):
+    """Location for a note that was saved before the phone had a GPS fix. Only
+    ever fills a blank: where something was written is never overwritten."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    try:
+        lat, lng = float(data['latitude']), float(data['longitude'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Invalid location.'}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+        return jsonify({'error': 'Invalid location.'}), 400
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute('SELECT 1 FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
+    if cursor.fetchone() is None:
+        conn.close()
+        return jsonify({'error': 'Idea not found.'}), 404
+    cursor.execute(
+        'UPDATE ideas SET latitude = ?, longitude = ? WHERE id = ? AND latitude IS NULL',
+        (lat, lng, idea_id),
+    )
+    filled = cursor.rowcount == 1
+    conn.commit()
+    conn.close()
+    if filled:
+        threading.Thread(target=_enrich_location_async, args=(idea_id, lat, lng), daemon=True).start()
+    return jsonify({'filled': filled}), 200
+
+
 @app.route('/ideas/<int:idea_id>', methods=['GET'])
 def get_idea(idea_id):
     user_id = get_user_id()
@@ -2554,10 +2954,20 @@ def delete_idea(idea_id):
         conn = get_conn()
         cursor = conn.cursor()
 
-        cursor.execute('SELECT id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
-        if not cursor.fetchone():
+        cursor.execute('SELECT parent_id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
+        doomed = cursor.fetchone()
+        if not doomed:
             conn.close()
             return jsonify({'error': 'Idea not found.'}), 404
+
+        # Replies are never lost with it: they move up to its parent, or become
+        # ordinary ideas in the feed if it had none.
+        grandparent = doomed[0]
+        cursor.execute(
+            'UPDATE ideas SET parent_id = ?, in_thread = CASE WHEN ? IS NULL THEN 0 ELSE in_thread END '
+            'WHERE parent_id = ? AND user_id = ?',
+            (grandparent, grandparent, idea_id, user_id),
+        )
 
         cursor.execute('SELECT filename FROM idea_media WHERE idea_id = ?', (idea_id,))
         media_files = [row[0] for row in cursor.fetchall()]
@@ -2647,16 +3057,21 @@ def upload_file():
     if not file.filename:
         return jsonify({'error': 'Empty filename.'}), 400
 
-    import mimetypes
     content_type = file.content_type or ''
     if not content_type or content_type == 'application/octet-stream':
-        guessed, _ = mimetypes.guess_type(file.filename)
+        guessed, _ = _mimetypes.guess_type(file.filename)
         content_type = guessed or ''
     if is_heic(file.filename, content_type):
         content_type = 'image/heic'  # mimetypes doesn't know .heic on every Python
+    is_document = _extension(file.filename) in DOCUMENT_EXTS
 
-    if not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
+    if not is_document and not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
         return jsonify({'error': f'File type not allowed: {content_type or "unknown"}'}), 400
+    if not is_document:
+        kind = content_type.split('/', 1)[0]
+        if _extension(file.filename) not in MEDIA_TYPES.get(kind, {}):
+            ext = _extension(file.filename)
+            return jsonify({'error': f'File type not allowed: {"." + ext if ext else "no extension"}'}), 400
 
     user_id = get_user_id()
     if user_id is None:
@@ -2683,6 +3098,7 @@ def upload_file():
 
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         file.save(filepath)
+        uploaded_bytes = os.path.getsize(filepath)
 
         if content_type == 'image/heic' and HEIC_SUPPORTED:
             jpeg_filename = os.path.splitext(stored_filename)[0] + '.jpg'
@@ -2696,7 +3112,9 @@ def upload_file():
 
         file_size = os.path.getsize(filepath)
 
-        if file.filename == 'sketch.png':
+        if is_document:
+            media_type = 'file'
+        elif file.filename == 'sketch.png':
             media_type = 'sketch'
         elif content_type.startswith('image/'):
             media_type = 'image'
@@ -2736,6 +3154,7 @@ def upload_file():
         if media_type in ('image', 'sketch'):
             warm_thumbs(stored_filename)
 
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({
             'id': media_id,
             'filename': stored_filename,
@@ -2747,21 +3166,24 @@ def upload_file():
 
 
 def _can_view_upload(filename: str) -> bool:
-    """Avatars are visible to every signed-in user. Any other file must be
-    attached to an idea the caller owns, or one that is on the shared feed."""
-    if filename.startswith('avatars/'):
-        return True
+    """Avatars are visible within the caller's circle (members or guests). Any
+    other file must be on an idea the caller owns, or one shared in that circle."""
     user_id = get_user_id()
     if user_id is None:
         return False
+    guest = _is_guest(user_id)
     conn = get_conn()
+    if filename.startswith('avatars/'):
+        row = conn.execute('SELECT id FROM users WHERE avatar_filename = ?', (filename[len('avatars/'):],)).fetchone()
+        conn.close()
+        return bool(row) and (row[0] == user_id or _is_guest(row[0]) == guest)
     row = conn.execute(
-        '''SELECT 1 FROM idea_media m
+        f'''SELECT 1 FROM idea_media m
            JOIN ideas i ON i.id = m.idea_id
            LEFT JOIN shared_feed sf ON sf.idea_id = i.id
-           WHERE m.filename = ? AND (i.user_id = ? OR sf.id IS NOT NULL)
+           WHERE m.filename = ? AND (i.user_id = ? OR (sf.id IS NOT NULL AND {_guest_sql('i.user_id')} = ?))
            LIMIT 1''',
-        (filename, user_id),
+        (filename, user_id, guest),
     ).fetchone()
     conn.close()
     return row is not None
@@ -2779,11 +3201,35 @@ def _harden_upload_responses(response):
     return response
 
 
+def _send_upload(filename):
+    """Serve an upload. Documents always download (octet-stream, attachment,
+    original name); media is served as itself, with Range support for seeking."""
+    conn = get_conn()
+    row = conn.execute(
+        'SELECT media_type, original_name FROM idea_media WHERE filename = ? LIMIT 1', (filename,)
+    ).fetchone()
+    conn.close()
+    if row and row[0] == 'file':
+        return send_from_directory(
+            'uploads', filename, as_attachment=True, mimetype='application/octet-stream',
+            download_name=row[1] or os.path.basename(filename),
+        )
+    # Avatars have no idea_media row and are images; sketches are PNGs.
+    kind = {'sketch': 'image', None: 'image'}.get(row[0] if row else None, row[0] if row else 'image')
+    mimetype = MEDIA_TYPES.get(kind, {}).get(_extension(filename))
+    if mimetype is None:
+        # Not a known media file (say, one stored before extensions were
+        # checked): a download, never rendered.
+        return send_from_directory('uploads', filename, as_attachment=True,
+                                   mimetype='application/octet-stream')
+    return send_from_directory('uploads', filename, mimetype=mimetype)
+
+
 @app.route('/uploads/<path:filename>')
 def serve_upload(filename):
     if not _can_view_upload(filename):
         return jsonify({'error': 'Not found'}), 404
-    return send_from_directory('uploads', filename)
+    return _send_upload(filename)
 
 
 # --- Thumbnails ---
@@ -2826,9 +3272,16 @@ def _make_thumb(filename, width):
                 if im.width > width:
                     im.thumbnail((width, width * 4), Image.LANCZOS)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
-                tmp = dest + '.tmp'
-                im.save(tmp, 'WEBP', quality=78, method=4)
-                os.replace(tmp, dest)  # atomic: readers never see a half-written file
+                # A name of its own: other workers may be making the same thumbnail.
+                handle, tmp = tempfile.mkstemp(suffix='.tmp', dir=os.path.dirname(dest))
+                os.close(handle)
+                try:
+                    im.save(tmp, 'WEBP', quality=78, method=4)
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, dest)  # atomic: readers never see a half-written file
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
             return dest
         except Exception:
             return None
@@ -2849,13 +3302,52 @@ def serve_thumb(width, filename):
         return jsonify({'error': 'Not found'}), 404
     path = _make_thumb(filename, width)
     if not path:
-        return send_from_directory('uploads', filename)
+        return _send_upload(filename)
     return send_from_directory(
         os.path.dirname(path), os.path.basename(path), mimetype='image/webp', max_age=31536000,
     )
 
 
 # --- Feed API ---
+
+@app.route('/leaderboard', methods=['GET'])
+def get_leaderboard():
+    """Words written this week (Monday to Sunday, Vancouver) per person in the
+    caller's circle. Counts only, never note text. Members all appear. Guests are
+    strangers to each other, so one is listed only after sharing to the feed."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    guest = _is_guest(user_id)
+    today = datetime.now(VANCOUVER_TZ).date()
+    start = today - timedelta(days=today.weekday())
+    visible = 'AND (u.id = ? OR u.id IN (SELECT user_id FROM shared_feed))' if guest else ''
+    conn = get_conn()
+    try:
+        people = {
+            row[0]: {'username': row[1], 'avatar_url': f'/api/flask/uploads/avatars/{row[2]}' if row[2] else None,
+                     'words': 0, 'notes': 0, 'is_me': row[0] == user_id}
+            for row in conn.execute(
+                f'''SELECT u.id, u.username, u.avatar_filename FROM users u
+                    WHERE {_guest_sql('u.id')} = ?
+                      AND COALESCE((SELECT blocked FROM google_accounts WHERE user_id = u.id), 0) = 0
+                      {visible}''',
+                (guest, user_id) if guest else (guest,))
+        }
+        for author, content in conn.execute(
+                'SELECT user_id, content FROM ideas WHERE timestamp >= ? AND timestamp < ?',
+                (start.isoformat(), (start + timedelta(days=7)).isoformat())):
+            if author in people:
+                people[author]['words'] += _word_count(content)
+                people[author]['notes'] += 1
+    finally:
+        conn.close()
+    entries = sorted(people.values(), key=lambda p: (-p['words'], p['username']))
+    for i, p in enumerate(entries):
+        tied = i and p['words'] == entries[i - 1]['words']
+        p['rank'] = entries[i - 1]['rank'] if tied else i + 1
+    return jsonify({'week_start': start.isoformat(), 'entries': entries}), 200
+
 
 @app.route('/feed', methods=['GET'])
 def get_feed():
@@ -2877,8 +3369,9 @@ def get_feed():
             JOIN ideas i ON i.id = sf.idea_id
             JOIN users u ON u.id = sf.user_id
             LEFT JOIN feed_stars fs ON fs.idea_id = sf.idea_id AND fs.user_id = ?
+            WHERE ''' + _guest_sql('sf.user_id') + ''' = ?
             ORDER BY sf.shared_at DESC
-        ''', (user_id,))
+        ''', (user_id, _is_guest(user_id)))
         rows = cursor.fetchall()
 
         idea_ids = [r['idea_id'] for r in rows]
@@ -2892,6 +3385,7 @@ def get_feed():
             for m in cursor.fetchall():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
+                    'filename': m['filename'],
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -2997,8 +3491,8 @@ def get_feed_idea(idea_id):
             JOIN users u ON u.id = sf.user_id
             LEFT JOIN categories c ON i.category_id = c.id
             LEFT JOIN feed_stars fs ON fs.idea_id = sf.idea_id AND fs.user_id = ?
-            WHERE sf.idea_id = ?
-        ''', (user_id, idea_id))
+            WHERE sf.idea_id = ? AND ''' + _guest_sql('sf.user_id') + ''' = ?
+        ''', (user_id, idea_id, _is_guest(user_id)))
         row = cursor.fetchone()
 
         if not row:
@@ -3048,7 +3542,8 @@ def star_feed_post(idea_id):
         conn = get_conn()
         cursor = conn.cursor()
         # Must be a shared idea
-        cursor.execute('SELECT id FROM shared_feed WHERE idea_id = ?', (idea_id,))
+        cursor.execute('SELECT id FROM shared_feed WHERE idea_id = ? AND ' + _guest_sql('shared_feed.user_id') + ' = ?',
+                       (idea_id, _is_guest(user_id)))
         if not cursor.fetchone():
             conn.close()
             return jsonify({'error': 'Post not found in feed'}), 404
@@ -3106,9 +3601,9 @@ def get_starred_feed_posts():
             JOIN shared_feed sf ON sf.idea_id = fs.idea_id
             JOIN ideas i ON i.id = sf.idea_id
             JOIN users u ON u.id = sf.user_id
-            WHERE fs.user_id = ?
+            WHERE fs.user_id = ? AND ''' + _guest_sql('sf.user_id') + ''' = ?
             ORDER BY fs.starred_at DESC
-        ''', (user_id,))
+        ''', (user_id, _is_guest(user_id)))
         rows = cursor.fetchall()
 
         idea_ids = [r['idea_id'] for r in rows]
@@ -3122,6 +3617,7 @@ def get_starred_feed_posts():
             for m in cursor.fetchall():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
+                    'filename': m['filename'],
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -3205,11 +3701,13 @@ def upload_avatar():
             raw = filepath + '.heic'
             file.save(raw)
             try:
+                uploaded_bytes = os.path.getsize(raw)
                 convert_heic_to_jpeg(raw, filepath)
             finally:
                 os.remove(raw)
         else:
             file.save(filepath)
+            uploaded_bytes = os.path.getsize(filepath)
         conn = get_conn()
         cursor = conn.cursor()
         cursor.execute('UPDATE users SET avatar_filename = ? WHERE id = ?', (filename, user_id))
@@ -3217,6 +3715,7 @@ def upload_avatar():
         conn.close()
         import time
         avatar_url = f"/api/flask/uploads/avatars/{filename}?v={int(time.time())}"
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({'avatar_url': avatar_url}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -3558,6 +4057,16 @@ def set_idea_tags(idea_id):
         return jsonify({'tags': tags}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+# YouTube Music downloads (music.py). Imported last: it reads helpers above.
+from music import bp as _music_bp  # noqa: E402
+app.register_blueprint(_music_bp)
+app.register_blueprint(stickers.bp)
+
+# The Library tab (library.py).
+from library import bp as _library_bp  # noqa: E402
+app.register_blueprint(_library_bp)
 
 
 if __name__ == '__main__':

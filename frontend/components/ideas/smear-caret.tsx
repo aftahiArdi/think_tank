@@ -1,11 +1,11 @@
 "use client";
 
-// Cursor smear for textareas, ported from collab-hub's source editor
-// (web/editor.js, `smearCursor`): when the caret moves it stretches toward the
-// new spot and snaps in behind it, like Neovide. The corners leading the move
-// catch up fast and the trailing ones slowly. The native caret is left alone;
-// only the moving trail is drawn, and the canvas is cleared once it lands.
-// A move to or from a spot outside the visible box, or reduced motion, just moves.
+// Cursor smear for textareas, after collab-hub's source editor (web/editor.js,
+// `smearCursor`): when the caret moves it stretches toward the new spot and
+// glides in behind it, like Neovide, fading out along the tail. The native caret
+// is left alone; only the moving trail is drawn, and the canvas is cleared once
+// it lands. A move to or from a spot outside the visible box, or reduced motion,
+// just moves. The motion itself is in lib/utils/smear.ts.
 //
 // collab-hub reads CodeMirror's cursor element; a <textarea> has none, so the
 // caret position is measured with an off-screen mirror div instead, and only
@@ -13,6 +13,7 @@
 // loop runs only while a trail is in flight.
 
 import { useEffect, useRef, type RefObject } from "react";
+import { hull, rest, step, type Corner, type Pt } from "@/lib/utils/smear";
 
 const MIRRORED = [
   "boxSizing", "width", "height", "overflowX", "overflowY",
@@ -63,8 +64,6 @@ function caretBox(el: HTMLTextAreaElement, pos: number) {
   };
 }
 
-type Pt = [number, number];
-
 export function SmearCaret({
   textareaRef,
   color,
@@ -82,7 +81,7 @@ export function SmearCaret({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let at: Pt[] | null = null; // the trail's corners (TL, TR, BR, BL)
+    let at: Corner[] | null = null; // the trail's corners
     let to: Pt[] | null = null; // the caret's corners
     let frame = 0;
     let last = 0;
@@ -96,7 +95,7 @@ export function SmearCaret({
     };
 
     const draw = () => {
-      if (!at) return;
+      if (!at || !to) return;
       const dpr = devicePixelRatio || 1;
       const w = Math.round(el.offsetWidth * dpr), h = Math.round(el.offsetHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) {
@@ -106,36 +105,36 @@ export function SmearCaret({
         canvas.style.height = `${el.offsetHeight}px`;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = fill;
+
+      const shape = hull(at.map((c) => [c.x, c.y] as Pt));
       ctx.beginPath();
-      at.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      shape.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
+      ctx.fillStyle = ctx.strokeStyle = fill;
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 1; // softens the points of a stretched shape
       ctx.fill();
+      ctx.stroke();
+
+      // Fade the tail: keep the shape only as strongly as a gradient allows,
+      // faint at the far end and solid at the caret. Works with any CSS colour.
+      const hx = to.reduce((s, p) => s + p[0], 0) / 4, hy = to.reduce((s, p) => s + p[1], 0) / 4;
+      const tail = shape.reduce((a, b) => (Math.hypot(b[0] - hx, b[1] - hy) > Math.hypot(a[0] - hx, a[1] - hy) ? b : a));
+      const fade = ctx.createLinearGradient(tail[0], tail[1], hx, hy);
+      fade.addColorStop(0, "rgba(0,0,0,0.05)");
+      fade.addColorStop(1, "rgba(0,0,0,0.85)");
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, el.offsetWidth, el.offsetHeight);
     };
 
     const tick = (now: number) => {
-      const dt = last ? Math.min(50, now - last) : 16.7;
+      const dt = last ? Math.min(50, Math.max(0, now - last)) : 16.7;
       last = now;
-      if (!at || !to) return stop();
-      const target = to;
-      const mid = (q: Pt[]): Pt => [(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2];
-      const [ax, ay] = mid(at), [tx, ty] = mid(target), dx = tx - ax, dy = ty - ay, len = Math.hypot(dx, dy) || 1;
-      // how far each corner leads in the direction of travel, -1 (trailing) … 1 (leading)
-      const lead = target.map(([x, y]) => ((x - tx) * dx + (y - ty) * dy) / len);
-      const span = Math.max(...lead.map(Math.abs)) || 1;
-      let rest = 0;
-      at.forEach((p, i) => {
-        const k = 0.5 + 0.2 * (lead[i] / span); // 0.3 trailing … 0.7 leading (per 60 Hz frame)
-        const f = 1 - Math.pow(1 - k, dt / 16.7);
-        p[0] += (target[i][0] - p[0]) * f;
-        p[1] += (target[i][1] - p[1]) * f;
-        rest = Math.max(rest, Math.abs(target[i][0] - p[0]), Math.abs(target[i][1] - p[1]));
-      });
-      if (rest < 0.5) {
-        at = target.map((p) => [p[0], p[1]] as Pt);
-        return stop();
-      }
+      frame = 0;
+      if (!at || !to || step(at, to, dt)) return stop();
       draw();
       frame = requestAnimationFrame(tick);
     };
@@ -146,7 +145,7 @@ export function SmearCaret({
         return stop();
       }
       const r = caretBox(el, el.selectionEnd ?? 0);
-      const w = 2;
+      const w = 2.2;
       const target: Pt[] = [[r.x, r.y], [r.x + w, r.y], [r.x + w, r.y + r.h], [r.x, r.y + r.h]];
       to = target;
       const cs = getComputedStyle(el);
@@ -159,14 +158,17 @@ export function SmearCaret({
       // Only a move between two spots inside the visible box smears.
       const W = el.clientWidth, H = el.clientHeight;
       const seen = ([x, y]: Pt) => x >= 0 && y >= 0 && x <= W && y <= H + 1;
-      const far = at !== null && at.some((p, i) => Math.abs(p[0] - target[i][0]) + Math.abs(p[1] - target[i][1]) > 1);
-      if (!far || !at || ![...at, ...target].every(seen) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        at = target.map((p) => [p[0], p[1]] as Pt);
+      const far = at !== null && at.some((p, i) => Math.abs(p.x - target[i][0]) + Math.abs(p.y - target[i][1]) > 1);
+      const corners = at?.map((c) => [c.x, c.y] as Pt) ?? [];
+      if (!far || ![...corners, ...target].every(seen) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        at = rest(target);
         return stop();
       }
+      // Already gliding: the loop picks up the new target and keeps its speed.
+      // Otherwise start now, in this frame, rather than one frame behind the caret.
       if (!frame) {
         last = 0;
-        frame = requestAnimationFrame(tick);
+        tick(performance.now());
       }
     };
 

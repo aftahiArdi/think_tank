@@ -18,6 +18,7 @@ export async function fetchIdeas(
   limit: number = 50,
   range?: DateRange | null,
   tagId?: number | null,
+  linksOnly = false,
 ) {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
@@ -29,6 +30,7 @@ export async function fetchIdeas(
     params.set("to", range.to);
   }
   if (tagId != null) params.set("tag_id", String(tagId));
+  if (linksOnly) params.set("links", "1");
   const res = await fetch(`${API_BASE}/ideas?${params.toString()}`);
   return handleResponse<{
     ideas: import("./types").Idea[];
@@ -119,9 +121,10 @@ export async function starIdea(id: number, starred: boolean): Promise<import("./
   return handleResponse<import("./types").Idea>(res);
 }
 
-export async function searchIdeasText(query: string, limit = 50, tagId?: number | null) {
+export async function searchIdeasText(query: string, limit = 50, tagId?: number | null, linksOnly = false) {
   const params = new URLSearchParams({ q: query, limit: String(limit) });
   if (tagId != null) params.set("tag_id", String(tagId));
+  if (linksOnly) params.set("links", "1");
   const res = await fetch(`${API_BASE}/ideas/search?${params.toString()}`);
   return handleResponse<{ ideas: import("./types").Idea[]; total: number }>(res);
 }
@@ -216,6 +219,20 @@ export async function fetchFeed() {
   return handleResponse<{ posts: import("./types").FeedPost[] }>(res);
 }
 
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  avatar_url: string | null;
+  words: number;
+  notes: number;
+  is_me: boolean;
+}
+
+export async function fetchLeaderboard() {
+  const res = await fetch(`${API_BASE}/leaderboard`);
+  return handleResponse<{ week_start: string; entries: LeaderboardEntry[] }>(res);
+}
+
 export async function shareIdea(ideaId: number) {
   const res = await fetch(`${API_BASE}/feed/share/${ideaId}`, { method: "POST" });
   return handleResponse<{ id: number }>(res);
@@ -231,7 +248,25 @@ export async function fetchProfile() {
   return handleResponse<{ username: string; avatar_url: string | null }>(res);
 }
 
-export async function uploadAvatar(file: File) {
+/** A profile photo is only ever shown as a small circle, and a straight-from-camera
+ *  file is slow to load and can be over the upload limit, so shrink it first. */
+async function shrinkAvatar(file: File): Promise<File> {
+  try {
+    const { default: imageCompression } = await import("browser-image-compression");
+    const small = await imageCompression(file, {
+      maxWidthOrHeight: 1024,
+      maxSizeMB: 0.5,
+      fileType: "image/jpeg",
+      useWebWorker: false, // the worker loads its script from a public CDN
+    });
+    return new File([small], "avatar.jpg", { type: "image/jpeg" });
+  } catch {
+    return file; // a format this browser can't decode (HEIC): the server converts it
+  }
+}
+
+export async function uploadAvatar(original: File) {
+  const file = await shrinkAvatar(original);
   const formData = new FormData();
   formData.append("file", file, file.name);
   const res = await fetch(`${API_BASE}/profile/avatar`, {
@@ -341,6 +376,16 @@ export async function fetchRewind(opts: { first?: boolean; exclude?: number[]; l
   if (opts.exclude?.length) params.set("exclude", opts.exclude.slice(-400).join(","));
   const res = await fetch(`${API_BASE}/ideas/rewind?${params.toString()}`);
   return handleResponse<{ items: RewindItem[]; exhausted: boolean }>(res);
+}
+
+/** Adds a location to a note saved without one; never replaces an existing one. */
+export async function fillIdeaLocation(id: number, latitude: number, longitude: number) {
+  const res = await fetch(`${API_BASE}/ideas/${id}/location`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ latitude, longitude }),
+  });
+  return handleResponse<{ filled: boolean }>(res);
 }
 
 export async function fetchThread(id: number) {
@@ -480,4 +525,68 @@ export async function saveNotifySettings(body: { generate?: boolean; topic?: str
 export async function testNotify() {
   const res = await fetch(`${API_BASE}/notify/test`, { method: "POST" });
   return handleResponse<{ ok: boolean }>(res);
+}
+
+// --- Songs from YouTube Music / Spotify links (music.py) ---
+
+export interface MusicTrack {
+  key: string;
+  source: "yt" | "sp";
+  status: "idle" | "downloading" | "ready" | "error";
+  progress: number;
+  error?: string;
+  url?: string;
+  name?: string;
+  title?: string | null;
+  artist?: string | null;
+  artwork?: string | null;
+  palette?: string[] | null;
+}
+
+export async function fetchMusic(ideaId: number) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`);
+  return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; left_today?: number; daily_limit?: number }>(res);
+}
+
+export async function downloadMusic(ideaId: number, key: string) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  return handleResponse<{ status: string }>(res);
+}
+
+// --- Stickers ---
+
+export async function fetchStickerTray() {
+  const res = await fetch(`${API_BASE}/stickers`);
+  return handleResponse<{ stickers: import("./stickers").Sticker[] }>(res);
+}
+
+export async function addSticker(picture: Blob) {
+  const form = new FormData();
+  form.append("file", picture, "sticker");
+  const res = await fetch(`${API_BASE}/stickers`, { method: "POST", body: form });
+  return handleResponse<import("./stickers").Sticker>(res);
+}
+
+export async function removeSticker(id: number) {
+  const res = await fetch(`${API_BASE}/stickers/${id}`, { method: "DELETE" });
+  return handleResponse<{ message: string }>(res);
+}
+
+export async function fetchNoteStickers(ideaId: number) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/stickers`);
+  return handleResponse<{ stickers: Omit<import("./stickers").Placed, "key">[] }>(res);
+}
+
+export async function saveNoteStickers(ideaId: number, stickers: import("./stickers").Position[]) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/stickers`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stickers }),
+    keepalive: true, // a move made just before leaving the page still arrives
+  });
+  return handleResponse<{ message: string }>(res);
 }

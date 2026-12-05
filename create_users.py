@@ -5,12 +5,13 @@ Usage: python3 create_users.py
 
 Run as many times as you like; existing users are detected and skipped.
 """
+import os
 import sqlite3
 import getpass
 from datetime import datetime, timezone
 import bcrypt
 
-DB_PATH = 'notes.db'
+DB_PATH = os.environ.get('DB_PATH', 'data/notes.db')
 
 DEFAULT_CATEGORIES = [
     ("Tech / Experiments", "#60a5fa", 0),

@@ -1,9 +1,11 @@
 "use client";
 
+import { PromptLine } from "@/components/ideas/prompt-line";
+import { goBack } from "@/lib/go-back";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
-import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin } from "lucide-react";
+import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin, Sticker } from "lucide-react";
 import { fetchIdea, deleteIdea, starIdea, shareIdea, unshareIdea, setIdeaTags } from "@/lib/api";
 import { TagChips } from "@/components/tags/tag-chips";
 import { ShareConfirmSheet } from "@/components/feed/share-confirm-sheet";
@@ -18,7 +20,19 @@ import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-p
 import { LinkPreview } from "@/components/ui/link-preview";
 import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
-import { IdeaThread } from "@/components/reflect/thread";
+import { IdeaThread, ParentLink } from "@/components/reflect/thread";
+import { FileCard, NoteSongs, SaveButton, saveItem } from "@/components/music/attachments";
+import { isVoiceMemo } from "@/lib/media";
+import { StickerBoard } from "@/components/stickers/sticker-board";
+import type { IdeaMedia } from "@/lib/types";
+
+function SaveButtonOnImage({ m }: { m: IdeaMedia }) {
+  return (
+    <div style={{ color: "#fff" }} className="[&_button]:!text-white">
+      <SaveButton items={[saveItem(m)]} compact />
+    </div>
+  );
+}
 
 function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -70,6 +84,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
   const [copied, setCopied] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [starring, setStarring] = useState(false);
+  const [stickering, setStickering] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [isSharedOverride, setIsSharedOverride] = useState<boolean | null>(null);
   const [tagOverride, setTagOverride] = useState<number[] | null>(null);
@@ -116,8 +131,9 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
     setDeleting(true);
     try {
       await deleteIdea(idea.id);
-      removeFeedIdea(idea.id).catch(() => {});
-      router.back();
+      // Refetch too: deleting an idea can move its thread replies into the feed.
+      removeFeedIdea(idea.id).then(() => globalMutate("ideas")).catch(() => {});
+      goBack(router);
     } catch {
       toast.error("Failed to delete idea.");
       setDeleting(false);
@@ -149,10 +165,10 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
   };
 
   // Drag from the left edge to go back, like a native iOS navigation stack.
-  const swipeRef = useSwipeBack<HTMLDivElement>(() => router.back());
+  const swipeRef = useSwipeBack<HTMLDivElement>(() => goBack(router));
 
   return (
-    <div ref={swipeRef} className="min-h-screen" style={{ backgroundColor: "var(--background)", paddingBottom: "calc(env(safe-area-inset-bottom) + 48px)" }}>
+    <div ref={swipeRef} className="min-h-screen overflow-x-clip" style={{ backgroundColor: "var(--background)", paddingBottom: `calc(env(safe-area-inset-bottom) + ${stickering ? 240 : 48}px)` }}>
       {/* Header */}
       <header
         className="sticky top-0 z-40 flex items-center justify-between px-4"
@@ -164,7 +180,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
         }}
       >
         <button
-          onClick={() => router.back()}
+          onClick={() => goBack(router)}
           className="flex items-center gap-1.5 text-sm font-medium"
           style={{ color: "var(--muted-foreground)" }}
         >
@@ -174,6 +190,19 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
 
         {idea && (
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setStickering((v) => !v)}
+              aria-label="Stickers"
+              aria-pressed={stickering}
+              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              style={{
+                backgroundColor: "var(--card)",
+                border: "1px solid var(--border)",
+                color: stickering ? "var(--primary)" : "var(--muted-foreground)",
+              }}
+            >
+              <Sticker size={15} />
+            </button>
             <button
               onClick={handleStar}
               disabled={starring}
@@ -211,7 +240,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
       )}
 
       {idea && (
-        <div className="max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
+        <div className="relative max-w-lg md:max-w-2xl mx-auto px-4 pt-5 space-y-4">
 
           {/* Timestamp card */}
           <div
@@ -231,6 +260,8 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               <span className="text-xs">{formatTime(idea.timestamp)}</span>
             </div>
           </div>
+
+          <ParentLink ideaId={idea.id} />
 
           {/* Location card — opens Apple Maps */}
           {idea.latitude !== null && idea.longitude !== null && (
@@ -259,14 +290,13 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
           {/* Content card */}
           {idea.content && (
             <div
+              data-sticker-anchor
               className="px-5 py-4 rounded-2xl"
               style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
             >
               {idea.prompt && (
-                <p className="text-[13px] italic mb-2.5 pb-2.5"
-                  style={{ color: "var(--muted-foreground)", borderBottom: "1px solid var(--border)" }}>
-                  {idea.prompt}
-                </p>
+                <PromptLine prompt={idea.prompt} className="text-[13px] italic mb-2.5 pb-2.5"
+                  style={{ color: "var(--muted-foreground)", borderBottom: "1px solid var(--border)" }} />
               )}
               <p className="text-base leading-relaxed select-text whitespace-pre-wrap"
                 style={{ color: "var(--foreground)" }}>
@@ -321,46 +351,70 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               : <LinkPreview content={idea.content} />
           )}
 
+          {idea.media.length > 1 && (
+            <div className="flex items-center justify-between -mb-1 px-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--muted-foreground)" }}>
+                {idea.media.length} attachments
+              </span>
+              <SaveButton items={idea.media.map(saveItem)} label="Save all" />
+            </div>
+          )}
+
+          {/* Songs: downloads from YouTube Music / Spotify links, and uploaded tracks */}
+          <NoteSongs idea={idea} />
+
           {/* Media */}
           {idea.media.length > 0 && (
-            <div className="space-y-3">
+            <div data-sticker-anchor className="space-y-3">
               {idea.media.map((m) =>
                 m.media_type === "video" ? (
-                  <video
-                    key={m.id}
-                    src={m.url}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="w-full rounded-2xl"
-                    style={{ backgroundColor: "var(--card)" }}
-                  />
-                ) : m.media_type === "audio" ? (
-                  <VoiceMemoPlayer key={m.id} src={m.url} />
-                ) : (
-                  <button
-                    key={m.id}
-                    onClick={() => setLightbox(m.url)}
-                    className="block w-full overflow-hidden rounded-2xl"
-                    style={{ border: "1px solid var(--border)" }}
-                  >
-                    <img
-                      src={thumbUrl(m.url, 1080)}
-                      alt=""
-                      decoding="async"
-                      className="w-full object-contain"
-                      style={{
-                        backgroundColor: m.media_type === "sketch" ? "#111" : "var(--card)",
-                        maxHeight: "70vh",
-                      }}
+                  <div key={m.id} className="space-y-1.5">
+                    <video
+                      src={m.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full rounded-2xl"
+                      style={{ backgroundColor: "var(--card)" }}
                     />
-                  </button>
+                    <div className="flex justify-end"><SaveButton items={[saveItem(m)]} compact /></div>
+                  </div>
+                ) : m.media_type === "audio" ? (
+                  isVoiceMemo(m) ? (
+                    <div key={m.id} className="space-y-1.5">
+                      <VoiceMemoPlayer src={m.url} />
+                      <div className="flex justify-end"><SaveButton items={[saveItem(m)]} compact /></div>
+                    </div>
+                  ) : null /* songs are listed above */
+                ) : m.media_type === "file" ? (
+                  <FileCard key={m.id} media={m} />
+                ) : (
+                  <div key={m.id} className="relative">
+                    <button
+                      onClick={() => setLightbox(m.url)}
+                      className="block w-full overflow-hidden rounded-2xl"
+                      style={{ border: "1px solid var(--border)" }}
+                    >
+                      <img
+                        src={thumbUrl(m.url, 1080)}
+                        alt=""
+                        decoding="async"
+                        className="w-full object-contain"
+                        style={{
+                          backgroundColor: m.media_type === "sketch" ? "#111" : "var(--card)",
+                          maxHeight: "70vh",
+                        }}
+                      />
+                    </button>
+                    {/* The original, not the resized copy on screen */}
+                    <div className="absolute top-2 right-2 rounded-lg" style={{ backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", backgroundColor: "rgba(0,0,0,0.35)" }}>
+                      <SaveButtonOnImage m={m} />
+                    </div>
+                  </div>
                 )
               )}
             </div>
           )}
-
-          <IdeaThread ideaId={idea.id} />
 
           {!idea.content && idea.media.length === 0 && (
             <div
@@ -372,6 +426,8 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               </p>
             </div>
           )}
+
+          <IdeaThread ideaId={idea.id} since={idea.timestamp} />
 
           {/* Share to feed — only shown for own ideas */}
           {idea.owner_username === currentUsername && isShared !== null && (
@@ -405,6 +461,8 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               )}
             </div>
           )}
+
+          <StickerBoard key={idea.id} ideaId={idea.id} editing={stickering} onDone={() => setStickering(false)} />
         </div>
       )}
 
@@ -428,7 +486,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
                 Delete this idea?
               </p>
               <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>
-                This can&apos;t be undone.
+                This can&apos;t be undone. Replies in its thread are kept.
               </p>
             </div>
             <button

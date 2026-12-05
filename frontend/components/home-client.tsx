@@ -1,24 +1,31 @@
 "use client";
 
+import { Mail } from "lucide-react";
+import { IconBadge } from "@/components/ui/icon-badge";
 import { useState, useRef, useEffect, useMemo } from "react";
 import useSWR from "swr";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { fetchStarredIdeas } from "@/lib/api";
 import { Header } from "@/components/layout/header";
 import { BottomNav, type TabName } from "@/components/layout/bottom-nav";
 import { IdeaFeed } from "@/components/ideas/idea-feed";
 import { IdeaCard } from "@/components/ideas/idea-card";
 import { CaptureSheet, CAPTURE_OPEN_KEY, hasCaptureDraft } from "@/components/ideas/capture-sheet";
+import { WriteRoom, DESKTOP_QUERY } from "@/components/ideas/write-room";
 import { clearPendingReply, pendingReplyId } from "@/lib/reply-draft";
 import { refreshDeviceTokenDaily } from "@/lib/device-token";
 import { SearchBar } from "@/components/search/search-bar";
 import { TagChips } from "@/components/tags/tag-chips";
 import { SearchResults } from "@/components/search/search-results";
+import { LinksChip } from "@/components/search/links-chip";
 import { FeedPostCard } from "@/components/feed/feed-post-card";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 import { useStarredFeedPosts } from "@/lib/hooks/use-feed";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BiometricToggle } from "@/components/auth/biometric-toggle";
+import { LocationToggle } from "@/components/location/location-toggle";
+import { GoogleLink } from "@/components/settings/google-link";
 import { NotifySettingsPanel } from "@/components/settings/notify-settings";
 import { fetchCapsules } from "@/lib/api";
 import { prettyDay } from "@/lib/capsule";
@@ -28,6 +35,7 @@ import type { DateRange } from "@/lib/api";
 import { feedViewState } from "@/lib/feed-view-state";
 import { useSearch } from "@/lib/hooks/use-search";
 import { getCurrentUsername } from "@/lib/biometric";
+import { lockPending } from "@/components/auth/biometric-gate";
 import { fetchProfile, uploadAvatar } from "@/lib/api";
 import { toast } from "sonner";
 import { onReflect } from "@/lib/reflect-events";
@@ -36,6 +44,7 @@ import { randomPrompt } from "@/lib/prompts";
 // Everything not on screen at launch is split out of the startup bundle and
 // fetched the first time it's opened (sheets, secondary tabs, settings).
 const SketchPad = dynamic(() => import("@/components/sketch/sketch-pad").then((m) => m.SketchPad), { ssr: false });
+const LibraryView = dynamic(() => import("@/components/library/library-view").then((m) => m.LibraryView), { ssr: false });
 const StatsView = dynamic(() => import("@/components/stats/stats-view").then((m) => m.StatsView), { ssr: false });
 const FeedView = dynamic(() => import("@/components/feed/feed-view").then((m) => m.FeedView), { ssr: false });
 const MoodSheet = dynamic(() => import("@/components/mood/mood-sheet").then((m) => m.MoodSheet), { ssr: false });
@@ -49,19 +58,53 @@ export function HomeClient() {
   const [activeTab, setActiveTab] = useState<TabName>(() => feedViewState.tab);
   useEffect(() => { feedViewState.tab = activeTab; }, [activeTab]);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [writeOpen, setWriteOpen] = useState(false);
   const [autoRecord, setAutoRecord] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() => feedViewState.settingsOpen);
   const [moodOpen, setMoodOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
   const [sketchBlob, setSketchBlob] = useState<Blob | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [feedMode, setFeedMode] = useState(() => feedViewState.viewMode);
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const [rewindOpen, setRewindOpen] = useState(false);
-  const [rewindStart, setRewindStart] = useState<number | null>(null);
+  const [rewindOpen, setRewindOpen] = useState(() => feedViewState.rewind.open);
+  const [rewindStart, setRewindStart] = useState<number | null>(() => feedViewState.rewind.startId);
   // Opened-but-unread time capsules (also opens any that are due).
   const { data: capsules } = useSWR("capsules", fetchCapsules);
-  const [wrapped, setWrapped] = useState<{ open: boolean; month?: string }>({ open: false });
+  const [wrapped, setWrapped] = useState<{ open: boolean; month?: string }>(() => feedViewState.wrapped);
+
+  // Remember what's open over the home screen, so Back from a note returns to it.
+  useEffect(() => {
+    feedViewState.settingsOpen = settingsOpen;
+    feedViewState.rewind.open = rewindOpen;
+    feedViewState.rewind.startId = rewindStart;
+    feedViewState.wrapped = { ...wrapped, slide: wrapped.open ? feedViewState.wrapped.slide : 0 };
+  }, [settingsOpen, rewindOpen, rewindStart, wrapped]);
+
+  // Same for the scroll position of the other tabs (the notes list has its own).
+  useEffect(() => {
+    let atLastTap: number | null = null;
+    const note = () => { atLastTap = window.scrollY; };
+    document.addEventListener("click", note, true);
+    const target = feedViewState.tab === "ideas" ? null : feedViewState.tabScrollY;
+    feedViewState.tabScrollY = null;
+    let frame = 0;
+    if (target) {
+      // The tab's content arrives a moment later; wait until it's tall enough.
+      const until = performance.now() + 2000;
+      const restore = () => {
+        const room = document.documentElement.scrollHeight - window.innerHeight;
+        if (room >= target || performance.now() > until) window.scrollTo(0, target);
+        else frame = requestAnimationFrame(restore);
+      };
+      frame = requestAnimationFrame(restore);
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("click", note, true);
+      feedViewState.tabScrollY = atLastTap;
+    };
+  }, []);
   const [capturePrompt, setCapturePrompt] = useState<string | null>(null);
 
   // Rewind / Wrapped / prompted capture can be opened from anywhere (feed card,
@@ -78,6 +121,18 @@ export function HomeClient() {
 
   // Keep this device's sign-in backup fresh (see lib/device-token.ts).
   useEffect(() => { void refreshDeviceTokenDaily(); }, []);
+
+  // Outcome of "Connect your Google account", reported once.
+  useEffect(() => {
+    if (lockPending()) return;
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("google");
+    if (!result) return;
+    if (result === "linked") toast.success("Google account connected");
+    else toast.error(result === "google_taken" ? "That Google account is linked to someone else" : "Couldn't connect Google");
+    params.delete("google");
+    window.history.replaceState(null, "", window.location.pathname + (params.toString() ? `?${params}` : ""));
+  }, []);
 
   // If the app was closed/reloaded while you were writing, reopen what you
   // were writing: the capture sheet, or Rewind on the note you were replying to.
@@ -105,7 +160,7 @@ export function HomeClient() {
   // ?capture=text|sketch|voice. Handle those on mount, then strip the query
   // so a reload doesn't re-trigger the sheet.
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || lockPending()) return;
     const params = new URLSearchParams(window.location.search);
     // ?rewind=1 (from a "time capsule opened" notification) opens Rewind,
     // which leads with the capsule.
@@ -135,12 +190,12 @@ export function HomeClient() {
     window.history.replaceState(null, "", clean);
   }, []);
 
-  // Desktop keyboard shortcuts: N = new idea, / = search, 1–5 = tabs.
+  // Desktop keyboard shortcuts: N = new idea, W = distraction-free writing, / = search, 1–5 = tabs, S = stats.
   // Ignored while typing or while any sheet/dialog is open.
-  const overlayOpen = captureOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
+  const overlayOpen = captureOpen || writeOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
   useEffect(() => {
     if (overlayOpen) return;
-    const TAB_KEYS: TabName[] = ["ideas", "search", "feed", "stats", "rewind"];
+    const TAB_KEYS: TabName[] = ["ideas", "search", "feed", "library", "rewind"];
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
@@ -149,11 +204,16 @@ export function HomeClient() {
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
         setCaptureOpen(true);
+      } else if ((e.key === "w" || e.key === "W") && window.matchMedia(DESKTOP_QUERY).matches) {
+        e.preventDefault();
+        setWriteOpen(true);
       } else if (e.key === "/") {
         e.preventDefault();
         setActiveTab("search");
         requestAnimationFrame(() =>
           document.querySelector<HTMLInputElement>('input[type="search"]')?.focus());
+      } else if (e.key === "s" || e.key === "S") {
+        setActiveTab("stats");
       } else if (/^[1-5]$/.test(e.key)) {
         const tab = TAB_KEYS[Number(e.key) - 1];
         if (tab === "rewind") setRewindOpen(true);
@@ -251,8 +311,8 @@ export function HomeClient() {
     try {
       const result = await uploadAvatar(file);
       setAvatarUrl(result.avatar_url);
-    } catch {
-      toast.error("Failed to upload avatar");
+    } catch (err) {
+      toast.error(`Couldn't add that photo: ${err instanceof Error ? err.message : "unknown error"}`);
       setAvatarUrl(null);
     }
   };
@@ -262,6 +322,9 @@ export function HomeClient() {
       <Header
         onSettingsClick={() => setSettingsOpen(true)}
         onMoodClick={() => setMoodOpen(true)}
+        onStatsClick={() => handleTabChange("stats")}
+        statsActive={activeTab === "stats"}
+        onWriteClick={() => setWriteOpen(true)}
         ideaCount={total}
       />
 
@@ -270,7 +333,7 @@ export function HomeClient() {
           <button onClick={() => setRewindOpen(true)}
             className="w-full mb-3 rounded-xl px-4 py-3 text-left flex items-center gap-3 active:scale-[0.99] transition-transform"
             style={{ background: "linear-gradient(135deg, color-mix(in oklab, var(--primary) 25%, var(--card)), var(--card))", border: "1px solid var(--border)" }}>
-            <span className="text-2xl">📬</span>
+            <IconBadge icon={Mail} tone="gold" size={38} />
             <span className="min-w-0">
               <span className="block text-sm font-semibold" style={{ color: "var(--foreground)" }}>
                 {capsules.opened.length === 1 ? "A time capsule just opened" : `${capsules.opened.length} time capsules just opened`}
@@ -320,19 +383,26 @@ export function HomeClient() {
               mode="filter"
               value={search.tagId}
               onChange={search.setTagId}
+              leading={<LinksChip active={search.linksOnly} onChange={search.setLinksOnly} />}
               onManage={() => setSettingsOpen(true)}
               className="mb-4"
             />
             <SearchResults
               query={search.query}
               tagId={search.tagId}
+              linksOnly={search.linksOnly}
               matches={search.matches}
               isSearching={search.isSearching}
+              hasMore={search.hasMore}
+              loadingMore={search.loadingMore}
+              onLoadMore={search.loadMore}
             />
           </>
         )}
 
         {activeTab === "feed" && <FeedView />}
+
+        {activeTab === "library" && <LibraryView stamp={ideas.slice(0, 20).map((i) => `${i.id}:${i.media.length}`).join()} />}
 
         {activeTab === "stats" && <StatsView ideas={ideas} />}
 
@@ -367,8 +437,18 @@ export function HomeClient() {
         onAutoRecordConsumed={() => setAutoRecord(false)}
         initialPrompt={capturePrompt}
         onInitialPromptConsumed={() => setCapturePrompt(null)}
-        acceptDrops={!sketchOpen}
+        acceptDrops={!sketchOpen && !writeOpen}
       />
+
+      {writeOpen && (
+        <WriteRoom
+          onClose={() => setWriteOpen(false)}
+          onSave={(content, location) => {
+            handleAdd(content, undefined, location, []);
+            toast.success("Idea saved");
+          }}
+        />
+      )}
 
       <SketchPad
         open={sketchOpen}
@@ -432,6 +512,17 @@ export function HomeClient() {
                 onChange={handleAvatarChange}
               />
             </div>
+
+            <GoogleLink />
+
+            <Link href="/install" className="block py-2.5 -my-1 text-sm underline" style={{ color: "var(--foreground)" }}>
+              How to install on your phone or computer
+            </Link>
+            <Link href="/about" className="block py-2.5 -my-1 text-sm underline" style={{ color: "var(--foreground)" }}>
+              About Think Tank
+            </Link>
+
+            <LocationToggle />
 
             {/* Face ID */}
             <BiometricToggle />

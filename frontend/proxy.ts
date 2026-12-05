@@ -16,6 +16,12 @@ export async function proxy(request: NextRequest) {
     captureAuthorization(request, pathname) ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
+    pathname === "/install" ||
+    pathname === "/about" ||
+    pathname === "/about/prompts" ||
+    pathname.startsWith("/shots/") ||
+    pathname.startsWith("/splash/") ||
+    pathname.startsWith("/themes/") ||
     pathname === "/manifest.json" ||
     pathname === "/sw.js" ||
     pathname === "/icon.svg" ||

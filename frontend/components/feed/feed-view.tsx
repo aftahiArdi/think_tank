@@ -1,5 +1,7 @@
 "use client";
 
+import { MessagesSquare } from "lucide-react";
+import { IconBadge } from "@/components/ui/icon-badge";
 import { useMemo } from "react";
 import { useFeed } from "@/lib/hooks/use-feed";
 import { FeedPostCard } from "./feed-post-card";
@@ -50,10 +52,12 @@ export function FeedView() {
 
   if (posts.length === 0) {
     return (
-      <div className="pt-16 text-center px-8" style={{ color: "var(--muted-foreground)" }}>
-        <p className="text-2xl mb-3">💬</p>
-        <p className="text-sm font-medium" style={{ color: "var(--foreground)" }}>Nothing shared yet</p>
-        <p className="text-xs mt-1">Share an idea from your feed to post it here.</p>
+      <div className="pt-2">
+        <div className="pt-12 text-center px-8" style={{ color: "var(--muted-foreground)" }}>
+          <div className="mb-4"><IconBadge icon={MessagesSquare} tone="violet" size={52} /></div>
+          <p className="text-sm font-medium" style={{ color: "var(--foreground)" }}>Nothing shared yet</p>
+          <p className="text-xs mt-1">Share an idea from your feed to post it here.</p>
+        </div>
       </div>
     );
   }

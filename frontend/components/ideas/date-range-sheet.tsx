@@ -154,7 +154,7 @@ export function DateRangeSheet({
           <button
             onClick={() => onOpenChange(false)}
             aria-label="Close"
-            className="w-7 h-7 rounded-full flex items-center justify-center"
+            className="tap w-7 h-7 rounded-full flex items-center justify-center"
             style={{ backgroundColor: "var(--muted)" }}
           >
             <X size={14} style={{ color: "var(--muted-foreground)" }} />

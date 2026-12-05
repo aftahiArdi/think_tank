@@ -1,5 +1,9 @@
 import { PasswordGate } from "@/components/auth/password-gate";
+import { googleConfigured } from "@/lib/google-auth";
 import { Aurora } from "@/components/ui/aurora";
+
+// Read at request time: the Google keys aren't present when the image is built.
+export const dynamic = "force-dynamic";
 
 export default function LoginPage() {
   return (
@@ -10,7 +14,7 @@ export default function LoginPage() {
         amplitude={0.5}
       />
       <div className="relative z-10">
-        <PasswordGate />
+        <PasswordGate google={googleConfigured()} />
       </div>
     </div>
   );

@@ -25,9 +25,9 @@ def capsules(conn):
         'WHERE c.idea_id IS NOT NULL AND c.notified = 0 AND n.topic IS NOT NULL'
     ).fetchall()
     for r in rows:
-        if ntfy_send(r['topic'], '📬 A time capsule just opened',
+        if ntfy_send(r['topic'], 'A time capsule just opened',
                      f"You sealed it on {_pretty_date(r['created_at'])}. Tap to read what past you wrote.",
-                     click=f'{APP_URL}/?rewind=1', tags=['envelope']):
+                     click=f'{APP_URL}/?rewind=1'):
             conn.execute('UPDATE capsules SET notified = 1 WHERE id = ?', (r['id'],))
             conn.commit()
 
@@ -69,8 +69,8 @@ def reminders(conn, now):
         elif need > 0:
             msg = f"{need} more day{'s' if need > 1 else ''} this week to hit your goal. One line counts."
         else:
-            msg = "Today's still blank. One line is enough ✍️"
-        ntfy_send(r['topic'], 'Think Tank', msg, click=f'{APP_URL}/?capture=text&prompt=today', tags=['pencil2'])
+            msg = "Today's still blank. One line is enough."
+        ntfy_send(r['topic'], 'Think Tank', msg, click=f'{APP_URL}/?capture=text&prompt=today')
 
 
 if __name__ == '__main__':

@@ -78,6 +78,14 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const [ownText, setOwnText] = useState("");
   const [custom, setCustom] = useState<CustomWords>({});
+  // Stays on screen for a moment after closing, so it can slide back down.
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  useEffect(() => {
+    if (open || !mounted) return;
+    const t = setTimeout(() => setMounted(false), 260);
+    return () => clearTimeout(t);
+  }, [open, mounted]);
   // A year of check-ins (a few KB), only while the sheet is open, so the words
   // you actually use can float to the front.
   const { data: year } = useSWR(open ? "moods-365" : null, () => fetchMoods(365));
@@ -166,7 +174,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
     setOwnOpen(false);
   };
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const moodColor = colorForValue(value);
   const moodLabel = MOOD_LABELS[value as MoodValue];
@@ -174,16 +182,21 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
   return (
     <>
       <div
-        className="fixed inset-0 z-40"
+        className="tt-scrim fixed inset-0 z-40"
+        data-closing={!open || undefined}
         style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
         onClick={() => onOpenChange(false)}
       />
 
       <div
-        className="fixed left-0 right-0 bottom-0 z-50 rounded-t-2xl flex flex-col"
+        className="tt-rise fixed left-0 right-0 bottom-0 z-50 rounded-t-2xl flex flex-col"
+        data-closing={!open || undefined}
         style={{
           backgroundColor: "var(--background)",
-          maxHeight: "80dvh",
+          // Always on the bottom edge and always the same height. Following the
+          // visible area, or sizing to words that load a moment later, made it
+          // jump and jitter on iPhones.
+          height: "min(460px, 80dvh)",
           borderTop: "1px solid var(--border)",
           overflow: "hidden",
         }}
@@ -202,7 +215,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
             <button
               onClick={handleBack}
               aria-label="Back"
-              className="w-7 h-7 rounded-full flex items-center justify-center"
+              className="tap w-7 h-7 rounded-full flex items-center justify-center"
               style={{ backgroundColor: "var(--muted)" }}
             >
               <ChevronLeft size={16} style={{ color: "var(--muted-foreground)" }} />
@@ -228,7 +241,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           <button
             onClick={() => onOpenChange(false)}
             aria-label="Close"
-            className="w-7 h-7 rounded-full flex items-center justify-center"
+            className="tt-x tap w-7 h-7 rounded-full flex items-center justify-center"
             style={{ backgroundColor: "var(--muted)" }}
           >
             <X size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -256,14 +269,14 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
             }}
           >
             <div
-              className="px-4 space-y-8"
+              className="px-4 space-y-8 my-auto"
               style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))", paddingTop: "24px" }}
             >
               <MoodSlider value={value} onChange={setValue} />
 
               <button
                 onClick={handleContinue}
-                className="w-full py-3.5 rounded-xl text-sm font-semibold"
+                className="tt-primary w-full py-3.5 rounded-xl text-sm font-semibold"
                 style={{
                   backgroundColor: "var(--foreground)",
                   color: "var(--background)",
@@ -287,7 +300,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
           >
             <div
               className="px-4"
-              style={{ paddingBottom: "max(24px, env(safe-area-inset-bottom))", paddingTop: "8px" }}
+              style={{ paddingTop: "8px" }}
             >
               <p
                 className="text-sm mb-5"
@@ -296,7 +309,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
                 What&apos;s making you feel {moodLabel.toLowerCase()}?
               </p>
 
-              <div className="space-y-4 mb-8">
+              <div className="space-y-4 mb-5">
                 {rows.yours.length > 0 && (
                   <div>
                     <RowLabel>Yours</RowLabel>
@@ -339,6 +352,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
                         maxLength={30}
                         placeholder="Your word"
                         enterKeyHint="done"
+                        autoCapitalize="none"
                         className="bg-transparent text-sm w-32 outline-none py-1"
                         style={{ color: "var(--foreground)" }}
                       />
@@ -360,10 +374,15 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
                 </div>
               </div>
 
+              <div className="sticky bottom-0 -mx-4 px-4 pt-3"
+                style={{
+                  paddingBottom: "max(24px, env(safe-area-inset-bottom))",
+                  background: "linear-gradient(transparent, var(--background) 12px)",
+                }}>
               <button
                 onClick={handleSave}
                 disabled={saving || !selectedLabel}
-                className="w-full py-3.5 rounded-xl text-sm font-semibold"
+                className="tt-primary w-full py-3.5 rounded-xl text-sm font-semibold"
                 style={{
                   backgroundColor:
                     saving || !selectedLabel ? "var(--muted)" : "var(--foreground)",
@@ -377,6 +396,7 @@ export function MoodSheet({ open, onOpenChange }: MoodSheetProps) {
               >
                 {saving ? "Saving…" : "Log mood"}
               </button>
+              </div>
             </div>
           </div>
         </div>

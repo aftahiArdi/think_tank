@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { Shuffle, ChevronLeft, ChevronRight, Loader2, Sparkles } from "lucide-react";
@@ -24,7 +25,8 @@ function timeAgoLabel(dateStr: string): string {
   const weeks = Math.floor(days / 7);
   if (weeks < 5) return `${weeks} week${weeks !== 1 ? "s" : ""} ago`;
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months} month${months !== 1 ? "s" : ""} ago`;
+  // Days 360-364 count as 11 months, not "0 years".
+  if (days < 365) return `${Math.min(months, 11)} month${months !== 1 ? "s" : ""} ago`;
   const years = Math.floor(days / 365);
   return `${years} year${years !== 1 ? "s" : ""} ago`;
 }
@@ -48,9 +50,9 @@ function IdeaPreview({ idea, label }: { idea: Idea; label: string }) {
       >
         {idea.content || (idea.has_media ? "Photo / media" : "Empty idea")}
       </p>
-      {idea.has_media && idea.media.length > 0 && idea.media[0].media_type !== "video" && (
+      {idea.media.find((m) => m.media_type === "image" || m.media_type === "sketch") && (
         <img
-          src={thumbUrl(idea.media[0].url, 1080)}
+          src={thumbUrl(idea.media.find((m) => m.media_type === "image" || m.media_type === "sketch")!.url, 1080)}
           alt=""
           decoding="async"
           className="w-full h-32 rounded-lg object-cover mt-2"
@@ -91,8 +93,10 @@ function writeOtdCache(data: { ideas: Idea[] }) {
 export function Flashback(_props: FlashbackProps) {
   // On This Day — cached in localStorage so cold start paints from disk instantly
   // instead of waiting on the Flask round-trip through the Tailscale funnel.
+  const hydrated = useHydrated();
+  const cached = useMemo(() => (hydrated ? readOtdCache() : undefined), [hydrated]);
   const { data: onThisDay } = useSWR("flashback-otd", () => fetchOnThisDay(), {
-    fallbackData: readOtdCache(),
+    fallbackData: cached,
     onSuccess: (d) => writeOtdCache(d),
   });
   const flashbackIdeas = onThisDay?.ideas ?? [];
@@ -141,7 +145,7 @@ export function Flashback(_props: FlashbackProps) {
       {wrappedMonth && (
         <button
           onClick={() => openReflect({ type: "wrapped" })}
-          className="w-full flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left active:scale-[0.99] transition-transform"
+          className="tt-banner w-full flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left active:scale-[0.99] transition-transform"
           style={{ background: "linear-gradient(120deg, #3b0764, #1e1b4b)", color: "#fff" }}
         >
           <Sparkles size={18} />
@@ -156,7 +160,7 @@ export function Flashback(_props: FlashbackProps) {
       {/* On This Day */}
       {hasFlashbacks && currentFlashback && (
         <div
-          className="rounded-2xl px-4 py-3.5"
+          className="tt-panel rounded-2xl px-4 py-3.5"
           style={{
             backgroundColor: "var(--card)",
             border: "1px solid var(--border)",
@@ -172,7 +176,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i - 1 + flashbackIdeas.length) % flashbackIdeas.length)
                 }
-                className="w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tt-arrow tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronLeft size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -184,7 +188,7 @@ export function Flashback(_props: FlashbackProps) {
                 onClick={() =>
                   setFlashbackIndex((i) => (i + 1) % flashbackIdeas.length)
                 }
-                className="w-7 h-7 rounded-lg flex items-center justify-center"
+                className="tt-arrow tap w-7 h-7 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: "var(--muted)" }}
               >
                 <ChevronRight size={14} style={{ color: "var(--muted-foreground)" }} />
@@ -197,7 +201,7 @@ export function Flashback(_props: FlashbackProps) {
       {/* Random idea — only shown if the server has at least one old idea */}
       {(randomIdea || randomLoading) && (
         <div
-          className="rounded-2xl px-4 py-3.5"
+          className="tt-panel rounded-2xl px-4 py-3.5"
           style={{
             backgroundColor: "var(--card)",
             border: "1px solid var(--border)",
@@ -212,7 +216,7 @@ export function Flashback(_props: FlashbackProps) {
               <button
                 onClick={shuffle}
                 disabled={randomLoading}
-                className="flex items-center gap-1.5 mt-3 pt-2 w-full justify-center disabled:opacity-60"
+                className="tt-resurface flex items-center gap-1.5 mt-3 pt-2 w-full justify-center disabled:opacity-60"
                 style={{ borderTop: "1px solid var(--border)" }}
               >
                 {randomLoading ? (
@@ -229,7 +233,7 @@ export function Flashback(_props: FlashbackProps) {
             <button
               onClick={shuffle}
               disabled={randomLoading}
-              className="flex items-center justify-center gap-2 w-full py-2 disabled:opacity-60"
+              className="tt-resurface flex items-center justify-center gap-2 w-full py-2 disabled:opacity-60"
             >
               {randomLoading ? (
                 <Loader2 size={16} className="animate-spin" style={{ color: "var(--muted-foreground)" }} />

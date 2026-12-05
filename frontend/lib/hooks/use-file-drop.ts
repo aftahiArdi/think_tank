@@ -1,15 +1,12 @@
+import { attachmentKind } from "@/lib/media";
 import { useEffect, useRef, useState } from "react";
 
 const HEIC_EXT = /\.(heic|heif)$/i;
 
-/** Images and videos only. HEIC from the Finder/Files app often arrives with an
- * empty MIME type, so fall back to the extension for those. */
+/** Images, videos, audio, and documents (see lib/media.ts). HEIC from the
+ * Finder/Files app often arrives with an empty MIME type; the extension decides. */
 export function isAttachable(file: File) {
-  return (
-    file.type.startsWith("image/") ||
-    file.type.startsWith("video/") ||
-    (!file.type && HEIC_EXT.test(file.name))
-  );
+  return attachmentKind(file) !== null;
 }
 
 /** Give typeless HEIC files a real MIME type, so the upload is sent as

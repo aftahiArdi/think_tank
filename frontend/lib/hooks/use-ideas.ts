@@ -1,5 +1,7 @@
+import { enqueueReply } from "@/lib/capture-reply";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 import { fetchIdea, fetchIdeas, deleteIdea, updateIdea, starIdea as apiStarIdea } from "@/lib/api";
 import {
   enqueueCapture,
@@ -147,6 +149,7 @@ function hookCaptureSynced() {
   if (syncedHooked) return;
   syncedHooked = true;
   onCaptureSynced((entry, ideaId) => {
+    if (entry.payload.thread) return; // lives inside its idea, not the feed
     const saved: Idea = { ...outboxRow(entry, 0), id: ideaId, sync: undefined, sync_error: undefined };
     void globalMutate<FeedResponse>(
       FEED_KEY,
@@ -176,13 +179,15 @@ export function useIdeas() {
   const outbox = useSyncExternalStore(subscribeOutbox, getOutbox, getServerOutbox);
   // Newest first, above everything the server has returned.
   const pendingRows = useMemo(
-    () => outbox.map((entry, i) => outboxRow(entry, i)).reverse(),
+    () => outbox.filter((e) => !e.payload.thread).map((entry, i) => outboxRow(entry, i)).reverse(),
     [outbox],
   );
 
   // Read localStorage once per mount, not on every render (it's a JSON.parse of
-  // up to 200 ideas). Lazy useState also keeps it out of the server render.
-  const [cached] = useState(readFeedCache);
+  // up to 200 ideas), and only after hydration so the first render matches the
+  // server's.
+  const hydrated = useHydrated();
+  const cached = useMemo(() => (hydrated ? readFeedCache() : undefined), [hydrated]);
 
   const dataRef = useRef<FeedResponse | undefined>(undefined);
 
@@ -262,15 +267,17 @@ export function useIdeas() {
     // Written to the outbox (localStorage) before any network call, so the
     // thought is safe even with no signal. It shows in the feed immediately as a
     // pending row and is swapped for the saved one when the server confirms.
-    enqueueCapture({
+    const payload = {
       content,
       categoryId,
-      location: location ?? null,
       tags,
       capturedAt: nowTimestamp(),
       ...(extras.parentId ? { parentId: extras.parentId } : {}),
       ...(extras.prompt ? { prompt: extras.prompt } : {}),
-    });
+    };
+    // Replies (from Rewind) look up their own location; other captures pass it in.
+    if (extras.parentId && !location) enqueueReply(payload);
+    else enqueueCapture({ ...payload, location: location ?? null });
   };
 
   const removeIdea = async (id: number) => {

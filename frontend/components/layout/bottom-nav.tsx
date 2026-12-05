@@ -1,16 +1,17 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Lightbulb, Search, BarChart3, Clapperboard, Plus, Users } from "lucide-react";
+import { Lightbulb, Search, Library, Clapperboard, Plus, Users } from "lucide-react";
 import { haptics } from "@/lib/haptics";
 
-export type TabName = "ideas" | "search" | "feed" | "stats" | "rewind";
+/** "stats" has no button here: it opens from the header. */
+export type TabName = "ideas" | "search" | "feed" | "library" | "stats" | "rewind";
 
 const tabs: { name: TabName; icon: typeof Lightbulb; label: string }[] = [
   { name: "ideas",     icon: Lightbulb, label: "Ideas"   },
   { name: "search",    icon: Search,    label: "Search"  },
   { name: "feed",      icon: Users,     label: "Feed"    },
-  { name: "stats",     icon: BarChart3, label: "Stats"   },
+  { name: "library",   icon: Library,   label: "Library" },
   { name: "rewind",    icon: Clapperboard, label: "Rewind" },
 ];
 
@@ -29,16 +30,36 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
   });
 
   useLayoutEffect(() => {
-    const btn = btnRefs.current[activeIndex];
     const container = containerRef.current;
-    if (!btn || !container) return;
-    const b = btn.getBoundingClientRect();
-    const c = container.getBoundingClientRect();
-    setPill((prev) => ({
-      x: b.left - c.left,
-      w: b.width,
-      animate: prev.w > 0,
-    }));
+    // `slide` only when the tab changes; a resize snaps the pill into place.
+    const measure = (slide: boolean) => {
+      const btn = btnRefs.current[activeIndex];
+      if (!btn || !container) {
+        setPill((prev) => ({ ...prev, w: 0, animate: false })); // Stats: no tab to mark
+        return;
+      }
+      const b = btn.getBoundingClientRect();
+      const c = container.getBoundingClientRect();
+      // The pill is positioned inside the bar's border; themes draw 1–2px ones.
+      const x = b.left - c.left - container.clientLeft;
+      setPill((prev) =>
+        prev.x === x && prev.w === b.width ? prev : { x, w: b.width, animate: slide && prev.w > 0 });
+    };
+    measure(true);
+    if (!container) return;
+    // The tabs change size without the tab changing: a theme switch (font,
+    // letter-spacing, padding), a theme font finishing loading, rotation. The
+    // pill was measured once per tab change, so it stayed at the old size and
+    // place, out of line with the tab it marks (worst for Library, 4th along).
+    const resized = new ResizeObserver(() => measure(false));
+    resized.observe(container);
+    btnRefs.current.forEach((btn) => btn && resized.observe(btn));
+    const fontsLoaded = () => measure(false);
+    document.fonts?.addEventListener?.("loadingdone", fontsLoaded);
+    return () => {
+      resized.disconnect();
+      document.fonts?.removeEventListener?.("loadingdone", fontsLoaded);
+    };
   }, [activeIndex]);
 
   return (
@@ -48,18 +69,11 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
         {/* Nav tabs */}
         <div
           ref={containerRef}
-          className="relative flex items-center p-1 rounded-2xl"
-          style={{
-            backgroundColor: "var(--card)",
-            border: "1px solid var(--border)",
-            backdropFilter: "blur(24px)",
-            WebkitBackdropFilter: "blur(24px)",
-            boxShadow: "0 4px 24px rgba(0,0,0,0.15), 0 1px 0 rgba(255,255,255,0.05) inset",
-          }}
+          className="tt-glass relative flex items-center p-1 rounded-2xl"
         >
           {pill.w > 0 && (
             <div
-              className="absolute top-1 bottom-1 rounded-xl"
+              className="tt-tab-pill absolute top-1 bottom-1 rounded-xl"
               style={{
                 width: pill.w,
                 left: pill.x,
@@ -119,7 +133,7 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
           }}
           aria-label="New idea"
           title="New idea (N)"
-          className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg active:scale-90"
+          className="tt-fab w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg active:scale-90"
           style={{
             background: "linear-gradient(135deg, var(--foreground), var(--muted-foreground))",
             color: "var(--background)",

@@ -9,7 +9,7 @@ test("private media bypasses HTTP cache and activation deletes the older thumbna
   const removed = [];
   const requests = [];
   const origin = "https://think-tank.test";
-  const cached = ["tt-static-v1", "tt-shell-v1", "tt-thumbs-v1"];
+  const cached = ["tt-static-v2", "tt-shell-v1", "tt-thumbs-v1", "tt-thumbs-v2"];
   runInNewContext(readFileSync(join(__dirname, "public/sw.js"), "utf8"), {
     URL,
     location: { origin },
@@ -28,7 +28,7 @@ test("private media bypasses HTTP cache and activation deletes the older thumbna
   let activation;
   listeners.activate({ waitUntil: promise => { activation = promise; } });
   await activation;
-  assert.deepEqual(removed, ["tt-thumbs-v1"]);
+  assert.deepEqual(removed, ["tt-thumbs-v1", "tt-thumbs-v2"]);
 
   let response;
   const request = { url: `${origin}/api/flask/uploads/thumb/240/example.png`, method: "GET" };

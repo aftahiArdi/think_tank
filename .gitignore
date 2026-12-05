@@ -13,3 +13,15 @@ frontend/public/next.svg
 frontend/public/vercel.svg
 .env.bak*
 *.bak-*
+
+# database side files and backups: never commit
+notes.db*
+
+# Fontshare fonts: free to use, not ours to redistribute
+frontend/public/themes/fonts/fontshare/
+
+# live database directory and local backups
+data/
+*.lock
+backups/
+notes.db*

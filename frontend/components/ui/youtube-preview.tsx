@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { ExternalLink } from "@/components/ui/external-link";
 
 // Matches youtube.com/watch?v=, youtu.be/, youtube.com/shorts/, m.youtube.com/watch?v=
 const YT_REGEX =
@@ -45,13 +46,7 @@ export function YouTubePreview({ content, stopPropagation }: YouTubePreviewProps
   const thumbnail = data?.thumbnail_url ?? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`;
 
   return (
-    <a
-      href={youtubeUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
-      style={{ display: "flex", textDecoration: "none" }}
-    >
+    <ExternalLink href={youtubeUrl} inCard={stopPropagation} style={{ display: "flex", textDecoration: "none" }}>
       <div
         className="flex items-center w-full overflow-hidden rounded-xl"
         style={{ backgroundColor: "var(--muted)", border: "1px solid var(--border)" }}
@@ -105,6 +100,6 @@ export function YouTubePreview({ content, stopPropagation }: YouTubePreviewProps
           </svg>
         </div>
       </div>
-    </a>
+    </ExternalLink>
   );
 }

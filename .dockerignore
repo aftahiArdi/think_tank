@@ -9,3 +9,13 @@ uploads/
 frontend/
 *.db
 .git/
+.env.*
+*.bak-*
+
+# live database directory and local backups
+data/
+backups/
+notes.db*
+
+# benchmark scripts
+bench/

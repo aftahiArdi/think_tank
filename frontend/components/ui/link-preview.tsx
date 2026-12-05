@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { ExternalLink } from "@/components/ui/external-link";
 import { useInView } from "@/lib/hooks/use-in-view";
 
 const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
@@ -44,7 +45,7 @@ export function LinkPreview({ content, stopPropagation }: LinkPreviewProps) {
   // Only fire the microlink call once this card is near the viewport. Without
   // this, a 30-card feed mount triggers up to 30 parallel external fetches
   // before the user has even scrolled.
-  const { ref, inView } = useInView<HTMLAnchorElement>("300px 0px");
+  const { ref, inView } = useInView<HTMLDivElement>("300px 0px");
 
   const { data } = useSWR<MicrolicMeta>(
     url && inView ? `link-${url}` : null,
@@ -59,15 +60,9 @@ export function LinkPreview({ content, stopPropagation }: LinkPreviewProps) {
   })();
 
   return (
-    <a
-      ref={ref}
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
-      style={{ display: "flex", textDecoration: "none" }}
-    >
+    <ExternalLink href={url} inCard={stopPropagation} style={{ display: "flex", textDecoration: "none" }}>
       <div
+        ref={ref}
         className="flex items-center w-full overflow-hidden rounded-xl"
         style={{ backgroundColor: "var(--muted)", border: "1px solid var(--border)" }}
       >
@@ -111,6 +106,6 @@ export function LinkPreview({ content, stopPropagation }: LinkPreviewProps) {
           </p>
         </div>
       </div>
-    </a>
+    </ExternalLink>
   );
 }

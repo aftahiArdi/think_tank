@@ -1,5 +1,14 @@
+FROM denoland/deno:bin AS deno
+FROM mwader/static-ffmpeg:7.1 AS ffmpeg
+
 FROM python:3.13-slim
 WORKDIR /app
+
+# ffmpeg: yt-dlp fixes up the M4A container with it (and converts the rare track
+# that has no M4A stream). deno: yt-dlp needs a JavaScript runtime for YouTube.
+# Static builds (one file each) instead of apt's ffmpeg, which adds ~800 MB.
+COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=deno /deno /usr/local/bin/deno
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -8,4 +17,4 @@ COPY . .
 
 RUN mkdir -p /app/uploads
 
-CMD ["gunicorn", "-b", "0.0.0.0:6000", "-w", "1", "--threads", "4", "--preload", "app:app"]
+CMD ["gunicorn", "-b", "0.0.0.0:6000", "-w", "4", "--threads", "4", "--timeout", "300", "--preload", "app:app"]
