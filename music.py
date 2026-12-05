@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import json
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -95,10 +96,13 @@ def _download_audio(video_id, folder, progress):
 
     def hook(d):
         total = d.get('total_bytes') or d.get('total_bytes_estimate')
-        if total and total > MAX_BYTES:
+        received = d.get('downloaded_bytes') or 0
+        if (total and total > MAX_BYTES) or received > MAX_BYTES:
             raise TooLarge()  # size only known once the download started
-        if d.get('status') == 'downloading' and total:
-            progress(min(d.get('downloaded_bytes', 0) / total, 1.0))
+        if d.get('status') == 'downloading':
+            progress(min(received / total, 1.0) if total else None)
+        elif d.get('status') == 'finished':
+            progress(phase='finishing')
 
     opts = {
         'format': 'bestaudio[ext=m4a]/bestaudio',
@@ -330,7 +334,7 @@ def _schema(conn):
     # Columns added after the table first shipped. Tables made by an older
     # version get them here.
     cols = {r[1] for r in conn.execute('PRAGMA table_info(music_jobs)')}
-    for name, decl in (('user_id', 'INTEGER'), ('day', 'TEXT'),
+    for name, decl in (('user_id', 'INTEGER'), ('day', 'TEXT'), ('phase', 'TEXT'),
                        ('palette', 'TEXT')):  # palette: JSON list of hex colours
         if name not in cols:
             try:
@@ -377,10 +381,10 @@ def _claim(conn, idea_id, key, user_id) -> str:
             conn.rollback()
             return 'limit'
         cur = conn.execute('''
-            INSERT INTO music_jobs (idea_id, track, status, progress, error, user_id, day, updated_at)
-            VALUES (?, ?, 'downloading', 0, NULL, ?, ?, ?)
+            INSERT INTO music_jobs (idea_id, track, status, phase, progress, error, user_id, day, updated_at)
+            VALUES (?, ?, 'downloading', 'finding', 0, NULL, ?, ?, ?)
             ON CONFLICT (idea_id, track) DO UPDATE
-               SET status = 'downloading', progress = 0, error = NULL, user_id = excluded.user_id,
+               SET status = 'downloading', phase = 'finding', progress = 0, error = NULL, user_id = excluded.user_id,
                    day = excluded.day, updated_at = excluded.updated_at
              WHERE music_jobs.status != 'downloading'
                 OR music_jobs.updated_at < datetime('now', ?)''',
@@ -403,16 +407,23 @@ def _run(idea_id, user_id, username, key):
     import app as A
     folder = os.path.join(TMP_DIR, uuid.uuid4().hex)
     os.makedirs(folder, exist_ok=True)
-    last = [0.0]
+    last = 0.0
+    stage = 'finding'
+    last_update = time.monotonic()
 
-    def progress(p):
-        # Also keeps updated_at fresh, which is what marks the job as alive.
-        if p - last[0] >= _PROGRESS_STEP:
-            last[0] = p
-            _set_job(idea_id, key, progress=round(p, 3))
+    def progress(p=None, *, phase='transferring'):
+        nonlocal last, stage, last_update
+        if stage == 'finishing' and phase != 'finishing':
+            return
+        now = time.monotonic()
+        value = last if p is None else max(last, min(p, 0.99))
+        if phase != stage or value - last >= _PROGRESS_STEP or now - last_update >= 10:
+            last, stage, last_update = value, phase, now
+            _set_job(idea_id, key, phase=phase, progress=round(value, 3))
 
     try:
         got = _fetch(key, folder, progress)
+        progress(phase='finishing')
         label = f"{got['artist']} - {got['title']}" if got['artist'] else got['title']
         stem = A.sanitize_filename(label.replace('/', '_').replace('\\', '_'))[:120].rstrip('._') or 'song'
         stored = f'{username}/{idea_id}_{stem}{_suffix(key)}'
@@ -486,7 +497,7 @@ def _note(idea_id):
 
 def _track(conn, idea_id, key):
     row = conn.execute(
-        "SELECT status, progress, error, title, artist, artwork, updated_at < datetime('now', ?), palette "
+        "SELECT status, progress, error, title, artist, artwork, updated_at < datetime('now', ?), palette, phase "
         "FROM music_jobs WHERE idea_id = ? AND track = ?",
         (f'-{STALE_SECONDS} seconds', idea_id, key)).fetchone()
     track = {'key': key, 'source': key.split(':', 1)[0]}
@@ -510,6 +521,8 @@ def _track(conn, idea_id, key):
         track.update(status='idle', progress=0)
     else:
         track.update(status=row[0], progress=row[1])
+        if row[0] == 'downloading':
+            track['phase'] = row[8] or ('transferring' if row[1] > 0 else 'finding')
         if row[2]:
             track['error'] = row[2]
     return track

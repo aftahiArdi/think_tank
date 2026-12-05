@@ -2,6 +2,7 @@
 import io
 import os
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -124,6 +125,42 @@ def test_a_second_tap_does_not_download_twice(cl, monkeypatch):
     assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 200
     assert calls == [KEY]
     assert sql("SELECT COUNT(*) FROM idea_media") == [(1,)]
+
+
+def test_download_reports_finding_transfer_and_finishing(cl, monkeypatch):
+    begin = threading.Event()
+    finish = threading.Event()
+    save = threading.Event()
+
+    def controlled(key, folder, progress):
+        assert begin.wait(5)
+        result = fake_fetch(key, folder, progress)
+        assert finish.wait(5)
+        progress(phase="finishing")
+        assert save.wait(5)
+        return result
+
+    def wait_for_phase(phase):
+        for _ in range(200):
+            track = cl.get("/ideas/50/music", headers=ME).get_json()["tracks"][0]
+            if track.get("phase") == phase:
+                return track
+            time.sleep(0.02)
+        raise AssertionError(f"Phase {phase} did not arrive: {track}")
+
+    monkeypatch.setattr(music, "_fetch", controlled)
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 202
+    try:
+        assert wait_for_phase("finding")["progress"] == 0
+        begin.set()
+        assert wait_for_phase("transferring")["progress"] == 0.5
+        finish.set()
+        assert wait_for_phase("finishing")["status"] == "downloading"
+    finally:
+        begin.set()
+        finish.set()
+        save.set()
+    assert wait(cl, "ready")["progress"] == 1
 
 
 def test_failure_is_reported_and_can_be_retried(cl, monkeypatch):
@@ -357,4 +394,4 @@ def test_a_music_jobs_table_from_an_older_version_is_upgraded(cl):
     r = cl.get("/ideas/50/music", headers=ME)
     assert r.status_code == 200 and r.get_json()["left_today"] == 15
     cols = {row[1] for row in sql("PRAGMA table_info(music_jobs)")}
-    assert {"user_id", "day", "palette"} <= cols
+    assert {"user_id", "day", "palette", "phase"} <= cols

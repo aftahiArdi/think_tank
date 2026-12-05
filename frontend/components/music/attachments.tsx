@@ -4,55 +4,98 @@ import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
 import {
   Download, FileText, FileArchive, FileSpreadsheet, Presentation, File as FileIcon,
-  Pause, Play, Check, Loader2, AlertCircle, Music2,
+  Pause, Play, Check, AlertCircle, Music2,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { IdeaMedia } from "@/lib/types";
 import { coverUrl, displayName, fileExtension, formatBytes, musicKeys, trackInfo } from "@/lib/media";
 import { downloadMusic, fetchMusic, type MusicTrack } from "@/lib/api";
 import { play, pause, usePlayer, type Track } from "@/lib/player";
-import { saveToDevice, isReady, type SaveItem } from "@/lib/save-to-device";
+import { downloadFiles, saveToDevice, type SaveItem, type TransferProgress } from "@/lib/save-to-device";
+import { getCurrentUsername } from "@/lib/biometric";
 import { patchFeedIdea } from "@/lib/hooks/use-ideas";
 import { haptics } from "@/lib/haptics";
 import { Artwork } from "./player-bar";
+import { DownloadProgress } from "./download-progress";
 import type { Idea } from "@/lib/types";
 
 // --- Save to device ---
 
 export function SaveButton({ items, label = "Save", compact = false }: { items: SaveItem[]; label?: string; compact?: boolean }) {
-  const [state, setState] = useState<"idle" | "busy" | "again" | "done">("idle");
+  const [state, setState] = useState<"idle" | "busy" | "saving" | "again" | "done">("idle");
+  const [progress, setProgress] = useState<TransferProgress>({ received: 0, total: null });
+  const active = useRef<AbortController | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const prepared = useRef<{ files: File[]; user: string | null; key: string } | null>(null);
+  const itemKey = JSON.stringify(items.map(item => item.url));
+  useEffect(() => () => {
+    active.current?.abort();
+    prepared.current = null;
+    clearTimeout(savedTimer.current);
+  }, [itemKey]);
+
   const onClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    if (state === "busy") return;
+    if (active.current || items.length === 0) return;
+    clearTimeout(savedTimer.current);
     haptics.tap();
-    setState(isReady(items) ? "idle" : "busy");
+    const user = getCurrentUsername();
+    const retry = prepared.current;
+    const controller = new AbortController();
+    active.current = controller;
+    prepared.current = null;
     try {
-      const r = await saveToDevice(items);
-      if (r === "retry") setState("again");
-      else if (r === "saved") { setState("done"); setTimeout(() => setState("idle"), 1600); }
-      else setState("idle");
+      let files = retry && retry.user === user && retry.key === itemKey ? retry.files : null;
+      if (!files) {
+        setState("busy");
+        files = await downloadFiles(items, setProgress, controller.signal);
+      }
+      if (controller.signal.aborted || getCurrentUsername() !== user) {
+        setState("idle");
+        return;
+      }
+      setState("saving");
+      const r = await saveToDevice(files);
+      if (controller.signal.aborted) return;
+      if (r === "retry") {
+        prepared.current = { files, user, key: itemKey };
+        setState("again");
+      } else if (r === "saved") {
+        setState("done");
+        savedTimer.current = setTimeout(() => setState("idle"), 1600);
+      } else {
+        setState("idle");
+      }
     } catch (err) {
       setState("idle");
-      toast.error(err instanceof Error ? err.message : "Couldn't save");
+      if (!controller.signal.aborted) toast.error(err instanceof Error ? err.message : "Couldn't save");
+    } finally {
+      controller.abort();
+      active.current = null;
     }
   };
-  const text = state === "busy" ? "Preparing…" : state === "again" ? "Tap again to save" : state === "done" ? "Saved" : label;
+  const working = state === "busy" || state === "saving";
+  const percent = progress.total ? Math.min(99, Math.floor(progress.received / progress.total * 100)) : null;
+  const text = state === "busy" ? (percent === null ? (progress.received > 0 ? formatBytes(progress.received) : "Downloading…") : `${percent}%`)
+    : state === "saving" ? "Saving…" : state === "again" ? "Tap again to save" : state === "done" ? "Saved" : label;
   return (
-    <button onClick={onClick} aria-label={label}
-      className={`tap z-[1] flex items-center gap-1.5 rounded-lg font-medium flex-shrink-0 transition-colors ${compact ? "text-[11px] px-2 py-1" : "text-xs px-2.5 py-1.5"}`}
-      style={{
-        color: state === "again" ? "var(--primary-foreground)" : "var(--foreground)",
-        backgroundColor: state === "again" ? "var(--primary)" : "color-mix(in srgb, var(--foreground) 8%, transparent)",
-      }}>
-      {state === "busy" ? <Loader2 size={13} className="animate-spin" />
-        : state === "done" ? <Check size={13} /> : <Download size={13} />}
-      {text}
-    </button>
+    <div className="z-[1] flex shrink-0 flex-col gap-1">
+      <button onClick={onClick} aria-label={working || state === "again" || state === "done" ? text : label} disabled={working}
+        className={`tap flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors ${compact ? "text-[11px] px-2 py-1" : "text-xs px-2.5 py-1.5"}`}
+        style={{
+          color: state === "again" ? "var(--primary-foreground)" : "var(--foreground)",
+          backgroundColor: state === "again" ? "var(--primary)" : "color-mix(in srgb, var(--foreground) 8%, transparent)",
+        }}>
+        {state === "done" ? <Check size={13} /> : <Download size={13} />}
+        {text}
+      </button>
+      {working && <DownloadProgress label={`${label} download progress`} value={state === "saving" ? 100 : percent} />}
+    </div>
   );
 }
 
-export const saveItem = (m: IdeaMedia): SaveItem => ({ url: m.url, filename: m.filename });
+export const saveItem = (m: IdeaMedia): SaveItem => ({ url: m.url, filename: m.filename, size: m.file_size });
 
 // --- Documents ---
 
@@ -186,6 +229,8 @@ const isTooLarge = (error?: string | null) => !!error && error.includes("500 MB"
 export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (track: Track) => void }) {
   const hasLinks = musicKeys(idea.content).length > 0;
   const { data, mutate } = useSWR(hasLinks ? `music-${idea.id}` : null, () => fetchMusic(idea.id), {
+    // The app-wide 10s dedupe would skip most updates during the transfer.
+    dedupingInterval: 500,
     // Poll only while something is downloading (start() marks it so at once).
     refreshInterval: (latest) => (latest?.tracks.some((t) => t.status === "downloading") ? 700 : 0),
   });
@@ -212,7 +257,7 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
   const start = async (key: string) => {
     haptics.tap();
     await mutate((cur) => cur && {
-      ...cur, tracks: cur.tracks.map((t) => (t.key === key ? { ...t, status: "downloading", progress: 0, error: undefined } : t)),
+      ...cur, tracks: cur.tracks.map((t) => (t.key === key ? { ...t, status: "downloading", phase: "finding", progress: 0, error: undefined } : t)),
     }, { revalidate: false });
     try {
       await downloadMusic(idea.id, key);
@@ -226,37 +271,46 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
   return (
     <div className="space-y-2">
       {songs.map((t, i) => <SongRow onOpen={onOpenSong} key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
-      {pending.map((t) => (
-        <div key={t.key} className="relative overflow-hidden flex items-center gap-3 rounded-xl p-2 pr-2.5"
-          style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}>
-          {t.status === "downloading" && (
-            <div className="absolute inset-y-0 left-0 transition-[width] duration-700 ease-out pointer-events-none"
-              style={{ width: `${Math.max(t.progress, 0.04) * 100}%`, backgroundColor: "color-mix(in srgb, var(--foreground) 7%, transparent)" }} />
-          )}
-          <div className="relative w-[52px] h-[52px] rounded-[10px] flex items-center justify-center flex-shrink-0"
-            style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)", color: "var(--foreground)" }}>
-            <Music2 size={20} />
+      {pending.map((t) => {
+        const downloading = t.status === "downloading";
+        const phase = t.phase ?? (t.progress > 0 ? "transferring" : "finding");
+        const percent = phase === "transferring" && t.progress > 0 ? Math.min(99, Math.round(t.progress * 100)) : null;
+        const source = SOURCE_LABEL[t.source];
+        const title = downloading
+          ? phase === "finding" ? "Finding the song…" : phase === "finishing" ? "Saving to this note…" : "Downloading audio…"
+          : t.status === "error" ? "Download failed" : "Song link";
+        return (
+          <div key={t.key} className="flex items-center gap-3 rounded-xl p-2 pr-2.5"
+            style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}>
+            <div className="w-[52px] h-[52px] rounded-[10px] flex items-center justify-center flex-shrink-0"
+              style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)", color: "var(--foreground)" }}>
+              <Music2 size={20} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2" style={{ color: "var(--foreground)" }}>
+                <p className="text-sm font-semibold" role={downloading ? "status" : undefined}>{title}</p>
+                {percent !== null && downloading && <span className="text-xs font-medium tabular-nums" aria-hidden>{percent}%</span>}
+              </div>
+              <p className="text-[11px] truncate flex items-center gap-1" style={{ color: t.status === "error" ? "#ef4444" : "var(--muted-foreground)" }}>
+                {t.status === "error" && <AlertCircle size={11} />}
+                {t.status === "error" ? t.error : downloading ? source : `${source} · save it to this note`}
+              </p>
+              {downloading && (
+                <div className="mt-2">
+                  <DownloadProgress label={`${source} audio download progress`} value={percent} />
+                </div>
+              )}
+            </div>
+            {!downloading && !isTooLarge(t.error) && (
+              <button onClick={() => void start(t.key)} disabled={data?.left_today === 0}
+                className="tap relative flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg flex-shrink-0 disabled:opacity-40"
+                style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
+                <Download size={14} /> {t.status === "error" ? "Retry" : "Download"}
+              </button>
+            )}
           </div>
-          <div className="relative min-w-0 flex-1">
-            <p className="text-sm font-semibold" style={{ color: "var(--foreground)" }}>
-              {t.status === "downloading" ? (t.progress > 0 ? `Downloading… ${Math.round(t.progress * 100)}%` : "Finding the song…")
-                : t.status === "error" ? "Download failed" : "Song link"}
-            </p>
-            <p className="text-[11px] truncate flex items-center gap-1" style={{ color: t.status === "error" ? "#ef4444" : "var(--muted-foreground)" }}>
-              {t.status === "error" && <AlertCircle size={11} />}
-              {t.status === "error" ? t.error : `${SOURCE_LABEL[t.source]} · save it to this note`}
-            </p>
-          </div>
-          {t.status !== "downloading" && !isTooLarge(t.error) && (
-            <button onClick={() => void start(t.key)} disabled={data?.left_today === 0}
-              className="tap relative flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg flex-shrink-0 disabled:opacity-40"
-              style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
-              <Download size={14} /> {t.status === "error" ? "Retry" : "Download"}
-            </button>
-          )}
-          {t.status === "downloading" && <Loader2 size={18} className="relative animate-spin mr-1.5" style={{ color: "var(--muted-foreground)" }} />}
-        </div>
-      ))}
+        );
+      })}
       {pending.length > 0 && data?.left_today != null && data.left_today <= 5 && (
         <p className="text-[11px] px-1" style={{ color: "var(--muted-foreground)" }}>
           {data.left_today === 0 ? `That's ${data.daily_limit} songs today. More tomorrow.` : `${data.left_today} song downloads left today.`}

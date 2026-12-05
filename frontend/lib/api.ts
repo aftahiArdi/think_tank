@@ -534,6 +534,7 @@ export interface MusicTrack {
   source: "yt" | "sp";
   status: "idle" | "downloading" | "ready" | "error";
   progress: number;
+  phase?: "finding" | "transferring" | "finishing";
   error?: string;
   url?: string;
   name?: string;

@@ -576,3 +576,8 @@ html.tt-has-player body { padding-bottom: 76px; }
 @keyframes tt-drift-2 { to { transform: translate3d(20vmax, -18vmax, 0) scale(1.1); } }
 @keyframes tt-drift-3 { to { transform: translate3d(-16vmax, -24vmax, 0) scale(1.2); } }
 @media (prefers-reduced-motion: reduce) { .tt-glow { animation: none; } }
+
+@keyframes download-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}

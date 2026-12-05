@@ -1,31 +1,70 @@
 "use client";
 
-// Save an attachment to the phone. On iPhone the share sheet is the only way to
-// reach "Save Image" / "Save Video" (Photos) and "Save to Files", so files are
-// handed to navigator.share. Elsewhere it falls back to a normal download.
-//
-// iOS only opens the share sheet straight from a tap. Fetching the file first
-// can use up that window on a slow connection, so a fetched file is kept and a
-// second tap shares it instantly (callers show "Tap again to save").
-
 import { displayName } from "@/lib/media";
 
 export interface SaveItem {
   url: string;
   filename: string;
+  size?: number;
 }
 
-const fetched = new Map<string, File>();
+export interface TransferProgress {
+  received: number;
+  total: number | null;
+}
 
-async function load(item: SaveItem): Promise<File> {
-  const hit = fetched.get(item.url);
-  if (hit) return hit;
-  const res = await fetch(item.url);
-  if (!res.ok) throw new Error(`Download failed (${res.status})`);
-  const blob = await res.blob();
-  const file = new File([blob], displayName(item.filename), { type: blob.type || "application/octet-stream" });
-  fetched.set(item.url, file);
-  return file;
+export async function downloadFiles(
+  items: SaveItem[],
+  onProgress: (progress: TransferProgress) => void,
+  signal: AbortSignal,
+): Promise<File[]> {
+  const transfers = items.map(item => ({ received: 0, total: item.size && item.size > 0 ? item.size : null }));
+
+  function report() {
+    let received = 0;
+    let total: number | null = 0;
+    for (const transfer of transfers) {
+      received += transfer.received;
+      total = total === null || transfer.total === null ? null : total + transfer.total;
+    }
+    onProgress({ received, total });
+  }
+
+  report();
+  return Promise.all(items.map(async (item, index) => {
+    const transfer = transfers[index];
+    const res = await fetch(item.url, { cache: "no-store", signal });
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    const length = Number(res.headers.get("Content-Length"));
+    if (!res.headers.get("Content-Encoding") && Number.isSafeInteger(length) && length > 0) {
+      transfer.total = length;
+      report();
+    }
+    const type = res.headers.get("Content-Type") || "application/octet-stream";
+    const reader = res.body?.getReader();
+    if (!reader) {
+      const blob = await res.blob();
+      transfer.received = transfer.total = blob.size;
+      report();
+      return new File([blob], displayName(item.filename), { type });
+    }
+    const chunks: BlobPart[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        transfer.received += value.byteLength;
+        if (transfer.total !== null && transfer.received > transfer.total) transfer.total = null;
+        report();
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    transfer.total = transfer.received;
+    report();
+    return new File(chunks, displayName(item.filename), { type });
+  }));
 }
 
 function download(file: File) {
@@ -39,16 +78,9 @@ function download(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-const canShareFiles = (files: File[]) =>
-  typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files });
-
-/** "saved", "cancelled", or "retry" (the file is ready now; ask for one more tap). */
-export async function saveToDevice(items: SaveItem[]): Promise<"saved" | "cancelled" | "retry"> {
-  const files = await Promise.all(items.map(load));
-  // Phones: the share sheet. Desktops can share too, but a download is what
-  // people expect there.
-  const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
-  if (touch && canShareFiles(files)) {
+/** iOS may need a second tap to share the downloaded files once they're ready. */
+export async function saveToDevice(files: File[]): Promise<"saved" | "cancelled" | "retry"> {
+  if (window.matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files })) {
     try {
       await navigator.share({ files });
       return "saved";
@@ -60,8 +92,4 @@ export async function saveToDevice(items: SaveItem[]): Promise<"saved" | "cancel
   }
   files.forEach(download);
   return "saved";
-}
-
-export function isReady(items: SaveItem[]) {
-  return items.every((i) => fetched.has(i.url));
 }
