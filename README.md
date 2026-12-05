@@ -141,13 +141,11 @@ Public pages (no sign-in): `/about` explains the app and its features, `/install
 COOKIE_SECRET=<random string>          # generate with: openssl rand -hex 32
 INTERNAL_API_KEY=<random string>       # generate with: openssl rand -hex 32
 
-# Optional: daily email digest + healthcheck alerts (send_daily_email.py, healthcheck.py)
+# Optional SMTP settings for healthcheck.py
 MAIL_SERVER=smtp.gmail.com
 MAIL_PORT=587
-MAIL_USE_TLS=True
 MAIL_USERNAME=you@example.com
 MAIL_PASSWORD=<gmail app password>
-MAIL_DEFAULT_SENDER=you@example.com
 ```
 
 Notifications use `NTFY_URL` (default `https://ntfy.sh`) and `APP_URL` (the address a notification opens). To change them, add them under the `flask` service's `environment` in `docker-compose.yml`.
@@ -255,27 +253,6 @@ Each new user gets the default 7 categories seeded automatically.
 */10 * * * * docker exec think_tank_api python notify.py >> /path/to/think_tank/notify.log 2>&1
 ```
 
-## Daily email digest (cron)
-
-`send_daily_email.py` queries all ideas captured on the current Vancouver-local date and emails them as an HTML list. It runs **on the host**, not inside Docker, so it reads `notes.db` directly from the bind-mount path.
-
-```bash
-# 1. Fix the DB path at the top of send_daily_email.py if your repo is not at
-#    /home/ardi/think_tank (the script hardcodes DB_PATH).
-
-# 2. Install its deps into a venv (shared with the Flask venv is fine)
-pip install python-dotenv pytz
-
-# 3. Test it once
-python3 send_daily_email.py
-
-# 4. Add to crontab — 8am Vancouver time daily
-crontab -e
-# 0 8 * * * cd /path/to/think_tank && /path/to/.venv/bin/python send_daily_email.py >> /var/log/think_tank_email.log 2>&1
-```
-
-Requires the `MAIL_*` env vars from the Environment section. For Gmail, use an [app password](https://myaccount.google.com/apppasswords), not your account password.
-
 ## Healthcheck alerts
 
 `healthcheck.py` inspects the `think_tank_api` and `think_tank_frontend` containers and emails an alert if either is not running.
@@ -288,7 +265,7 @@ python3 healthcheck.py
 # */5 * * * * cd /path/to/think_tank && /path/to/.venv/bin/python healthcheck.py >> /var/log/think_tank_health.log 2>&1
 ```
 
-Uses the same `MAIL_*` env vars as the daily digest.
+Configure the `MAIL_*` settings in the Environment section. Alerts go to `MAIL_USERNAME`. For Gmail, use an [app password](https://myaccount.google.com/apppasswords).
 
 ## Expose publicly with Tailscale Funnel
 
@@ -352,7 +329,6 @@ app.py                              Flask API (all endpoints)
 Dockerfile.api                      Flask Docker image
 docker-compose.yml                  Service definitions
 notify.py                           Capsule opening + ntfy pushes (cron)
-send_daily_email.py                 8am daily email digest (cron)
 healthcheck.py                      Service health checker
 
 frontend/

@@ -61,7 +61,6 @@ app.py                          Flask API (all endpoints except music)
 music.py                        Song downloads from YouTube Music / Spotify links
 Dockerfile.api                  Flask Docker image
 docker-compose.yml              Service definitions
-send_daily_email.py             Cron job — 8am daily email digest
 healthcheck.py                  Service health checker
 
 frontend/

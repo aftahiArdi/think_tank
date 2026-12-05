@@ -34,7 +34,6 @@ Replace the Streamlit frontend with a Next.js app. Keep the Flask API backend an
 │                                                              │
 │  External (unchanged):                                       │
 │  - iPhone Shortcuts → POST /add_note on Flask :6000          │
-│  - Cron 8am → docker exec send_daily_email.py                │
 │  - healthcheck.py (optional cron)                            │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -128,7 +127,7 @@ Media files (images, videos, sketches) are also proxied: the browser requests `/
 | `flask-cors` | CORS headers (only needed if proxy approach changes) |
 | `pillow` | Image validation and metadata reading |
 | `python-dotenv` | Environment loading |
-| `pytz` / `tzdata` | Timezone handling |
+| `tzdata` | Timezone handling |
 
 ### Embedding Model
 
@@ -408,10 +407,10 @@ MaxAge:   30 days (2592000 seconds)
 Path:     /
 ```
 
-### What is NOT authenticated
+### Flask API access
 
-- Flask API (port 6000) — no auth. iPhone Shortcuts and the daily email script need direct access.
-- The Next.js app handles all auth. Flask trusts requests from Next.js on the Docker internal network.
+- iPhone Shortcuts use account-bound capture credentials.
+- Next.js verifies the browser session and authenticates requests to Flask on the Docker internal network.
 
 ---
 
@@ -791,8 +790,7 @@ docker compose ps
 5. Update any bookmarks/shortcuts from :8502 to :3000
 6. Old `stl.py` can be deleted once confirmed
 7. Update `healthcheck.py` — change container names from `think_tank-streamlit-1` to `think_tank_frontend`
-8. Update `send_daily_email.py` — remove the "Top 5 Tasks" section (todo feature is deprecated), keep the "Today's Ideas" section, optionally add category labels to ideas in the email
-9. Old `Dockerfile` (the one that built the combined Streamlit+Flask image) should be renamed or deleted — it's replaced by `Dockerfile.api` and `frontend/Dockerfile`
+8. Old `Dockerfile` (the one that built the combined Streamlit+Flask image) should be renamed or deleted — it's replaced by `Dockerfile.api` and `frontend/Dockerfile`
 
 ---
 

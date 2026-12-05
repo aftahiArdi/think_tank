@@ -14,26 +14,6 @@ That's it. The new image is picked up and containers restart automatically.
 
 ---
 
-## Daily Email (send_daily_email.py)
-
-The email script runs outside Docker via cron. To set it up:
-
-```bash
-crontab -e
-```
-
-Add this line to send at 8am Vancouver time:
-```
-0 8 * * * docker exec think_tank-flask-1 python /app/send_daily_email.py
-```
-
-To test it manually:
-```bash
-docker exec think_tank-flask-1 python /app/send_daily_email.py
-```
-
----
-
 ## Categorizing Ideas (categorize_ideas.py)
 
 This runs outside Docker using the venv — it's too heavy for the container.

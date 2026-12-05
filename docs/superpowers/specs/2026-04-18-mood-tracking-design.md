@@ -288,7 +288,6 @@ Once `idea_id` is populated, the idea detail page can show "Feeling: Pleasant" i
 - Mood causes
 - Idea-mood association
 - Mood on idea cards
-- Mood in the daily email digest
 - Mood heatmap grid (GitHub-style) — user picked the line graph
 - Activity overlay on the graph
 - Mood reminders or notifications

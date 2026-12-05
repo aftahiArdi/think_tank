@@ -87,7 +87,6 @@ scikit-learn==1.7.2
 scipy==1.16.2
 pillow>=10.0.0
 python-dotenv==1.1.1
-pytz==2025.2
 numpy==2.3.3
 tzdata==2025.2
 torch
@@ -3130,7 +3129,6 @@ git commit -m "feat: update Docker Compose for two-container setup, add deploy s
 
 **Files:**
 - Modify: `healthcheck.py`
-- Modify: `send_daily_email.py`
 
 - [ ] **Step 1: Build and start the full stack locally**
 
@@ -3158,11 +3156,7 @@ API_URL=http://localhost:6000 THINK_TANK_PASSWORD=test COOKIE_SECRET=test-secret
 
 Change container names from `think_tank-streamlit-1` to `think_tank_frontend`.
 
-- [ ] **Step 4: Update send_daily_email.py**
-
-Remove the "Top 5 Tasks" section. Keep "Today's Ideas". Optionally add category labels.
-
-- [ ] **Step 5: Run migrate_embeddings.py**
+- [ ] **Step 4: Run migrate_embeddings.py**
 
 ```bash
 python migrate_embeddings.py
@@ -3170,11 +3164,11 @@ python migrate_embeddings.py
 
 Verify: `sqlite3 notes.db "SELECT id, category_id FROM ideas LIMIT 5"` — should show category_id populated.
 
-- [ ] **Step 6: Final commit**
+- [ ] **Step 5: Final commit**
 
 ```bash
-git add healthcheck.py send_daily_email.py
-git commit -m "chore: update healthcheck and daily email for new container setup"
+git add healthcheck.py
+git commit -m "chore: update healthcheck for new container setup"
 ```
 
 ---

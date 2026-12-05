@@ -1725,7 +1725,7 @@ Expected: `fts` matches `ideas` (~2461), `stale embeddings` is 0.
 curl -s "http://localhost:6000/ideas/search?q=idea&limit=3" | python3 -m json.tool | head -30
 ```
 
-Expected: a `total` above zero and up to 3 populated idea objects. If this returns `Unauthorized`, pass whatever user header the other direct-port calls use — check how `/ideas` is called from `send_daily_email.py`.
+Expected: a `total` above zero and up to 3 populated idea objects. For an authenticated request, use the API proxy documented in the README.
 
 - [ ] **Step 6: Run the backfill**
 

@@ -37,7 +37,6 @@ gunicorn==23.0.0
 bcrypt==4.3.0
 pillow>=10.0.0
 python-dotenv==1.1.1
-pytz==2025.2
 tzdata==2025.2
 ```
 
