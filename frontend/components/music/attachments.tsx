@@ -9,7 +9,7 @@ import {
 import { toast } from "sonner";
 import type { IdeaMedia } from "@/lib/types";
 import { coverUrl, displayName, fileExtension, formatBytes, musicKeys, trackInfo } from "@/lib/media";
-import { downloadMusic, fetchMusic, type MusicTrack } from "@/lib/api";
+import { downloadMusic, fetchMusic, type MusicFormat, type MusicTrack } from "@/lib/api";
 import { play, pause, usePlayer, type Track } from "@/lib/player";
 import { downloadFiles, saveToDevice, type SaveItem, type TransferProgress } from "@/lib/save-to-device";
 import { getCurrentUsername } from "@/lib/biometric";
@@ -140,7 +140,7 @@ export function noteTracks(idea: Pick<Idea, "id" | "media">, details?: MusicTrac
     .filter((m) => m.media_type === "audio" && !/(^|\/)\d+_voice-memo\./.test(m.filename))
     .map((m) => {
       const info = trackInfo(m.filename);
-      const d = info.key ? details?.find((t) => t.key === info.key) : undefined;
+      const d = info.key ? details?.find((t) => t.key === info.key && t.format === fileExtension(m.filename)) : undefined;
       return {
         src: m.url,
         title: d?.title || info.title,
@@ -207,7 +207,7 @@ export function SongRow({ track, queue, media, compact = false, onOpen }: {
       <div className="min-w-0 flex-1">
         <p className={`${compact ? "text-xs" : "text-sm"} font-semibold truncate`} style={{ color: "var(--foreground)" }}>{track.title}</p>
         <p className="text-[11px] truncate" style={{ color: "var(--muted-foreground)" }}>
-          {track.artist || "Audio"}{!compact && media ? ` · ${formatBytes(media.file_size)}` : ""}
+          {track.artist || "Audio"}{media && trackInfo(media.filename).key ? ` · ${fileExtension(media.filename).toUpperCase()}` : ""}{!compact && media ? ` · ${formatBytes(media.file_size)}` : ""}
         </p>
       </div>
       {!compact && media && <SaveButton items={[saveItem(media)]} compact />}
@@ -227,6 +227,7 @@ const isTooLarge = (error?: string | null) => !!error && error.includes("500 MB"
 
 /** Download buttons for the song links in a note, then its songs, ready to play. */
 export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (track: Track) => void }) {
+  const [selected, setSelected] = useState<Partial<Record<string, MusicFormat>>>({});
   const hasLinks = musicKeys(idea.content).length > 0;
   const { data, mutate } = useSWR(hasLinks ? `music-${idea.id}` : null, () => fetchMusic(idea.id), {
     // The app-wide 10s dedupe would skip most updates during the transfer.
@@ -252,15 +253,20 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
 
   const songs = noteTracks(idea, tracks);
   const songMedia = idea.media.filter((m) => m.media_type === "audio" && !/(^|\/)\d+_voice-memo\./.test(m.filename));
-  const pending = data?.enabled ? tracks.filter((t) => t.status !== "ready") : [];
+  const pending = data?.enabled ? musicKeys(idea.content).flatMap((key) => {
+    const choices = tracks.filter((t) => t.key === key && t.status !== "ready");
+    const active = choices.find((t) => t.status === "downloading");
+    const track = active ?? choices.find((t) => t.format === selected[key]) ?? choices[0];
+    return track ? [{ track, choices }] : [];
+  }) : [];
 
-  const start = async (key: string) => {
+  const start = async (key: string, format: MusicFormat) => {
     haptics.tap();
     await mutate((cur) => cur && {
-      ...cur, tracks: cur.tracks.map((t) => (t.key === key ? { ...t, status: "downloading", phase: "finding", progress: 0, error: undefined } : t)),
+      ...cur, tracks: cur.tracks.map((t) => (t.key === key && t.format === format ? { ...t, status: "downloading", phase: "finding", progress: 0, error: undefined } : t)),
     }, { revalidate: false });
     try {
-      await downloadMusic(idea.id, key);
+      await downloadMusic(idea.id, key, format);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't start the download");
     }
@@ -271,11 +277,12 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
   return (
     <div className="space-y-2">
       {songs.map((t, i) => <SongRow onOpen={onOpenSong} key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
-      {pending.map((t) => {
+      {pending.map(({ track: t, choices }) => {
         const downloading = t.status === "downloading";
         const phase = t.phase ?? (t.progress > 0 ? "transferring" : "finding");
         const percent = phase === "transferring" && t.progress > 0 ? Math.min(99, Math.round(t.progress * 100)) : null;
         const source = SOURCE_LABEL[t.source];
+        const formatLabel = t.format.toUpperCase();
         const title = downloading
           ? phase === "finding" ? "Finding the song…" : phase === "finishing" ? "Saving to this note…" : "Downloading audio…"
           : t.status === "error" ? "Download failed" : "Song link";
@@ -293,7 +300,7 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
               </div>
               <p className="text-[11px] truncate flex items-center gap-1" style={{ color: t.status === "error" ? "#ef4444" : "var(--muted-foreground)" }}>
                 {t.status === "error" && <AlertCircle size={11} />}
-                {t.status === "error" ? t.error : downloading ? source : `${source} · save it to this note`}
+                {t.status === "error" ? t.error : downloading ? `${source} · ${formatLabel}` : `${source} · save it to this note`}
               </p>
               {downloading && (
                 <div className="mt-2">
@@ -301,12 +308,27 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
                 </div>
               )}
             </div>
-            {!downloading && !isTooLarge(t.error) && (
-              <button onClick={() => void start(t.key)} disabled={data?.left_today === 0}
-                className="tap relative flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg flex-shrink-0 disabled:opacity-40"
-                style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
-                <Download size={14} /> {t.status === "error" ? "Retry" : "Download"}
-              </button>
+            {!downloading && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {choices.length > 1 ? (
+                  <select
+                    aria-label={`${source} audio format`}
+                    value={t.format}
+                    onChange={(e) => setSelected((prev) => ({ ...prev, [t.key]: e.target.value as MusicFormat }))}
+                    className="rounded-lg border px-1.5 py-2 text-xs font-semibold"
+                    style={{ backgroundColor: "var(--card)", color: "var(--foreground)", borderColor: "var(--border)" }}
+                  >
+                    {choices.map(({ format }) => <option key={format} value={format}>{format.toUpperCase()}</option>)}
+                  </select>
+                ) : <span className="text-xs font-medium" style={{ color: "var(--muted-foreground)" }}>{formatLabel}</span>}
+                {!isTooLarge(t.error) && (
+                  <button onClick={() => void start(t.key, t.format)} disabled={data?.left_today === 0}
+                    className="tap flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold disabled:opacity-40"
+                    style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
+                    <Download size={14} /> {t.status === "error" ? "Retry" : "Download"}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         );

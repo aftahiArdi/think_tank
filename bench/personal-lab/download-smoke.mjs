@@ -62,6 +62,9 @@ try {
     };
   });
   await page.goto(origin + "/ideas/" + noteID);
+  const format = page.getByRole("combobox", { name: "YouTube audio format" });
+  assert.equal(await format.inputValue(), "mp3");
+  assert.deepEqual(await format.locator("option").allTextContents(), ["MP3", "M4A"]);
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const musicProgress = page.getByRole("progressbar", { name: "YouTube audio download progress" });
   await page.getByText("Finding the song…", { exact: true }).waitFor();

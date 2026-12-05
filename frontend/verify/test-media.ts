@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { attachmentKind, displayName, extendedQueue, fileExtension, formatBytes, isVoiceMemo, musicKeys, trackInfo, mediaName } from "../lib/media";
 
 test("songs downloaded from a link read as artist and title", () => {
-  assert.deepEqual(trackInfo("aardi/50_The_Band_-_Song__Name___Live.yt-dQw4w9WgXcQ.m4a"), {
+  assert.deepEqual(trackInfo("aardi/50_The_Band_-_Song__Name___Live.yt-dQw4w9WgXcQ.mp3"), {
     title: "Song Name Live", artist: "The Band", key: "yt:dQw4w9WgXcQ",
   });
   assert.deepEqual(trackInfo("aardi/7_Rick_Astley_-_Never_Gonna_Give_You_Up.sp-4cOdK2wGLETKBW3PvgPWqT.m4a"), {

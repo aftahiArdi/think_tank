@@ -169,10 +169,10 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 
 ## Music, files and saving to device (2026-12-04)
 
-- **Song downloads** (`music.py`, a Flask blueprint registered at the end of `app.py`): a note containing a YouTube video link (`youtube.com/watch`, `m.`/`music.` subdomains, `youtu.be`) or a `https://open.spotify.com/track/…` link shows a Download button. Audio over 500 MB (`MAX_BYTES`) is skipped with a message and doesn't count toward the limit. yt-dlp saves the original AAC stream as **M4A** (no re-encode; FFmpeg converts only as a fallback). Spotify links go through spotDL 4.6, which only *matches* the track to YouTube Music; the audio still comes from YouTube. A song takes about 8 s (Spotify about 19 s cold). The file is stored as an ordinary `audio` attachment named `Artist - Title.<yt|sp>-<id>.m4a`.
+- **Song downloads** (`music.py`): YouTube and Spotify track links offer **MP3** by default and **M4A** as a second choice. MP3 is encoded at 192 kbps, and M4A can reuse the original AAC stream. Spotify links are matched to YouTube Music by spotDL. Each format is stored as its own audio attachment. Files over 500 MB are skipped.
   - `GET /ideas/<id>/music` returns `{enabled, tracks, left_today, daily_limit}`; `POST /ideas/<id>/music {key}` returns 202 downloading, 200 ready, 403, 400, 404 or 429.
   - Job state is in the `music_jobs` table (created on first use; safe with several workers and across restarts; a job silent for 180 s is retried).
-  - Limit: 15 songs per person per Vancouver day; failed downloads don't count.
+  - The limit is 30 downloads per person per Vancouver day. Failed downloads do not count.
   - Who may download: the `MUSIC_USERS` env var (docker-compose default `aardi,alexag,aaronr,diva`; override in `.env`). Open-signup guests are never included.
   - Image needs FFmpeg (static, `mwader/static-ffmpeg`) and Deno (yt-dlp's YouTube JS runtime). The image grew from about 416 MB to about 995 MB. yt-dlp breaks when YouTube changes: rebuild with `--no-cache` to pick up a new release.
   - spotDL uses shared Spotify credentials it fetches at runtime. This is unofficial and against Spotify's terms, and may stop working without notice.

@@ -78,13 +78,15 @@ def test_existing_finished_youtube_jobs_seed_totals_once():
             CREATE TABLE music_jobs (idea_id, track, status);
             CREATE TABLE idea_media (id, idea_id, filename, media_type, file_size, created_at);
             INSERT INTO music_jobs VALUES
-                (1, 'yt:abc12345678', 'done'), (2, 'yt:def12345678', 'error'), (3, 'sp:abc', 'done');
+                (1, 'yt:abc12345678', 'done'), (2, 'yt:def12345678', 'error'),
+                (3, 'sp:abc', 'done'), (1, 'yt:abc12345678.mp3', 'done');
             INSERT INTO idea_media VALUES
                 (1, 1, 'fixture.yt-abc12345678.m4a', 'audio', 200, '2026-12-05 10:00:00'),
                 (2, 2, 'fixture.yt-def12345678.m4a', 'audio', 400, '2026-12-05 10:00:00'),
-                (3, 3, 'fixture.sp-abc.m4a', 'audio', 800, '2026-12-05 10:00:00');
+                (3, 3, 'fixture.sp-abc.m4a', 'audio', 800, '2026-12-05 10:00:00'),
+                (4, 1, 'fixture.yt-abc12345678.mp3', 'audio', 600, '2026-12-05 10:00:00');
         ''')
         operations.ensure_youtube_schema(db.cursor())
         operations.count_youtube_download(db, "2026-12-05", 42)
         operations.ensure_youtube_schema(db.cursor())
-        assert db.execute("SELECT * FROM ops_youtube_daily").fetchall() == [("2026-12-05", 2, 242)]
+        assert db.execute("SELECT * FROM ops_youtube_daily").fetchall() == [("2026-12-05", 3, 842)]

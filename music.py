@@ -1,5 +1,5 @@
 """Song downloads: a note holding a YouTube Music or Spotify track link gets a
-"Download" button, and the song is saved as an M4A attached to that note.
+"Download" button, and the song is attached as MP3 or M4A.
 
 Kept apart from app.py on purpose, so the feature can be switched off (empty
 MUSIC_USERS) or removed without touching anything else. It only adds rows to
@@ -8,11 +8,9 @@ plus its own music_jobs table.
 
 Tracks are named by a key: "yt:<video id>" or "sp:<spotify track id>".
 
-Speed: YouTube already serves the audio as AAC in an M4A container (format 140),
-so it is downloaded as-is: no transcoding, no quality loss. ffmpeg only fixes up
-the container, or converts the rare track that has no M4A stream. A Spotify
-link is matched to its YouTube Music copy with spotDL, then downloaded the same
-way, keeping Spotify's title, artist and cover.
+MP3 is the default. M4A can keep the original AAC stream when YouTube offers it.
+Spotify links are matched to YouTube Music with spotDL, keeping Spotify's title,
+artist and cover.
 """
 import os
 import re
@@ -54,7 +52,9 @@ STALE_SECONDS = 180
 _PROGRESS_STEP = 0.04  # write progress to the database at most every 4%
 MAX_BYTES = 500 * 1024 * 1024  # same as the upload limit; bigger songs are skipped
 _TOO_LARGE_ERROR = "This one's over 500 MB, so it was skipped."
-DAILY_LIMIT = 15  # songs per person per Vancouver day; failed downloads don't count
+DAILY_LIMIT = 30  # downloads per person per Vancouver day; failed downloads don't count
+FORMATS = ('mp3', 'm4a')
+DEFAULT_FORMAT = FORMATS[0]
 
 
 def track_keys(text: str) -> list:
@@ -78,9 +78,14 @@ def _allowed(username: str) -> bool:
     return username in users
 
 
-def _suffix(key: str) -> str:
+def _suffix(key: str, output_format: str) -> str:
     source, ident = key.split(':', 1)
-    return f'.{source}-{ident}.m4a'
+    return f'.{source}-{ident}.{output_format}'
+
+
+def _job_track(key: str, output_format: str) -> str:
+    # Keep earlier M4A jobs addressable by their original primary key.
+    return key if output_format == 'm4a' else f'{key}.{output_format}'
 
 
 # --- downloading ---
@@ -89,8 +94,8 @@ class TooLarge(Exception):
     """The audio would be over MAX_BYTES."""
 
 
-def _download_audio(video_id, folder, progress):
-    """YouTube video (music or not) -> folder/track.m4a. Returns yt-dlp's info dict.
+def _download_audio(video_id, folder, progress, output_format=DEFAULT_FORMAT):
+    """Download and encode a YouTube video's audio. Returns yt-dlp's info dict.
     Raises TooLarge when the audio is over MAX_BYTES."""
     import yt_dlp
 
@@ -121,8 +126,10 @@ def _download_audio(video_id, folder, progress):
         # not before every song.
         'cachedir': os.path.join(TMP_DIR, 'cache'),
         # Already M4A: left untouched. Anything else becomes AAC.
-        'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'm4a'}],
+        'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': output_format}],
     }
+    if output_format == 'mp3':
+        opts['postprocessors'][0]['preferredquality'] = '192'
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             # Same audio streams as music.youtube.com, and works for every video.
@@ -132,11 +139,12 @@ def _download_audio(video_id, folder, progress):
         if isinstance(e, TooLarge) or isinstance(getattr(e, 'exc_info', [None, None])[1], TooLarge):
             raise TooLarge() from e
         raise
-    if not os.path.isfile(os.path.join(folder, 'track.m4a')):
+    path = os.path.join(folder, f'track.{output_format}')
+    if not os.path.isfile(path):
         size = (info or {}).get('filesize') or (info or {}).get('filesize_approx') or 0
         if size > MAX_BYTES:
             raise TooLarge()  # yt-dlp skipped it because of max_filesize
-        raise RuntimeError('no m4a produced')
+        raise RuntimeError(f'no {output_format} produced')
     return info
 
 
@@ -167,19 +175,19 @@ def _spotify_match(track_id):
     return vid.group(1), song.name, song.artist, song.cover_url
 
 
-def _fetch(key, folder, progress):
+def _fetch(key, folder, progress, output_format):
     """Download one track into `folder`. Returns {'path', 'title', 'artist', 'artwork'}."""
     source, ident = key.split(':', 1)
     if source == 'sp':
         video_id, title, artist, artwork = _spotify_match(ident)
-        _download_audio(video_id, folder, progress)
+        _download_audio(video_id, folder, progress, output_format)
     else:
-        info = _download_audio(ident, folder, progress)
+        info = _download_audio(ident, folder, progress, output_format)
         title = info.get('track') or info.get('title') or ident
         artist = info.get('artist') or info.get('creator') or info.get('uploader') or info.get('channel') or ''
         artist = re.sub(r'\s*-\s*Topic$', '', artist.split(',')[0]).strip()
         artwork = f'https://i.ytimg.com/vi/{ident}/hqdefault.jpg'
-    return {'path': os.path.join(folder, 'track.m4a'), 'title': title, 'artist': artist or '',
+    return {'path': os.path.join(folder, f'track.{output_format}'), 'title': title, 'artist': artist or '',
             'artwork': artwork}
 
 
@@ -290,7 +298,7 @@ _backfilling = set()
 _backfill_lock = threading.Lock()
 
 
-def _backfill_cover(idea_id, key, song_filename, artwork):
+def _backfill_cover(idea_id, key, output_format, song_filename, artwork):
     """Songs downloaded before covers were kept: fetch theirs once, in the background."""
     with _backfill_lock:
         if song_filename in _backfilling:
@@ -302,7 +310,7 @@ def _backfill_cover(idea_id, key, song_filename, artwork):
             jpeg, palette = _fetch_cover(key, artwork)
             if jpeg:
                 _write_cover(song_filename, jpeg)
-                _set_job(idea_id, key, palette=json.dumps(palette))
+                _set_job(idea_id, _job_track(key, output_format), palette=json.dumps(palette))
         except Exception:
             import app as A
             A.app.logger.exception('cover backfill failed for %s', key)
@@ -370,13 +378,22 @@ def _used_today(conn, user_id) -> int:
         (user_id, _today())).fetchone()[0]
 
 
-def _claim(conn, idea_id, key, user_id) -> str:
-    """'claimed', 'busy' (a live download already holds it) or 'limit'. Count
-    and claim share one write transaction, so two taps (or two workers) can't
-    both win, and can't both slip in under the daily limit."""
+def _claim(conn, idea_id, key, user_id, output_format) -> str:
+    """Check for an existing attachment or active job, then claim under the quota."""
     _schema(conn)
     conn.execute('BEGIN IMMEDIATE')
     try:
+        if _ready(conn, idea_id, key, output_format):
+            conn.rollback()
+            return 'ready'
+        cutoff = f'-{STALE_SECONDS} seconds'
+        if conn.execute(
+            "SELECT 1 FROM music_jobs WHERE idea_id = ? AND track IN (?, ?) "
+            "AND status = 'downloading' AND updated_at >= datetime('now', ?)",
+            (idea_id, *(_job_track(key, fmt) for fmt in FORMATS), cutoff),
+        ).fetchone():
+            conn.rollback()
+            return 'busy'
         if _used_today(conn, user_id) >= DAILY_LIMIT:
             conn.rollback()
             return 'limit'
@@ -388,7 +405,7 @@ def _claim(conn, idea_id, key, user_id) -> str:
                    day = excluded.day, updated_at = excluded.updated_at
              WHERE music_jobs.status != 'downloading'
                 OR music_jobs.updated_at < datetime('now', ?)''',
-            (idea_id, key, user_id, _today(), _now_utc(), f'-{STALE_SECONDS} seconds'))
+            (idea_id, _job_track(key, output_format), user_id, _today(), _now_utc(), cutoff))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -396,15 +413,18 @@ def _claim(conn, idea_id, key, user_id) -> str:
     return 'claimed' if cur.rowcount == 1 else 'busy'
 
 
-def _ready(conn, idea_id, key):
+def _ready(conn, idea_id, key, output_format):
+    suffix = _suffix(key, output_format)
     return conn.execute(
-        'SELECT filename, original_name FROM idea_media WHERE idea_id = ? AND filename LIKE ? LIMIT 1',
-        (idea_id, '%' + _suffix(key)),
+        "SELECT filename, original_name FROM idea_media "
+        "WHERE idea_id = ? AND media_type = 'audio' AND substr(filename, ?) = ? LIMIT 1",
+        (idea_id, -len(suffix), suffix),
     ).fetchone()
 
 
-def _run(idea_id, user_id, username, key):
+def _run(idea_id, user_id, username, key, output_format):
     import app as A
+    job = _job_track(key, output_format)
     folder = os.path.join(TMP_DIR, uuid.uuid4().hex)
     os.makedirs(folder, exist_ok=True)
     last = 0.0
@@ -419,17 +439,19 @@ def _run(idea_id, user_id, username, key):
         value = last if p is None else max(last, min(p, 0.99))
         if phase != stage or value - last >= _PROGRESS_STEP or now - last_update >= 10:
             last, stage, last_update = value, phase, now
-            _set_job(idea_id, key, phase=phase, progress=round(value, 3))
+            _set_job(idea_id, job, phase=phase, progress=round(value, 3))
 
     try:
-        got = _fetch(key, folder, progress)
+        got = _fetch(key, folder, progress, output_format)
         progress(phase='finishing')
         label = f"{got['artist']} - {got['title']}" if got['artist'] else got['title']
         stem = A.sanitize_filename(label.replace('/', '_').replace('\\', '_'))[:120].rstrip('._') or 'song'
-        stored = f'{username}/{idea_id}_{stem}{_suffix(key)}'
+        stored = f'{username}/{idea_id}_{stem}{_suffix(key, output_format)}'
         dest = os.path.join('uploads', stored)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         size = os.path.getsize(got['path'])
+        if size > MAX_BYTES:
+            raise TooLarge()
         try:
             cover, palette = _fetch_cover(key, got['artwork'])
         except Exception:
@@ -442,7 +464,7 @@ def _run(idea_id, user_id, username, key):
             conn.execute('BEGIN IMMEDIATE')
             row = conn.execute('SELECT media_type FROM ideas WHERE id = ? AND user_id = ?',
                                (idea_id, user_id)).fetchone()
-            if row is None or _ready(conn, idea_id, key):
+            if row is None or _ready(conn, idea_id, key, output_format):
                 conn.rollback()
             else:
                 os.replace(got['path'], dest)
@@ -451,7 +473,7 @@ def _run(idea_id, user_id, username, key):
                 now = datetime.now(A.VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
                 conn.execute(
                     'INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) '
-                    'VALUES (?, ?, ?, ?, ?, ?)', (idea_id, stored, f'{label}.m4a', 'audio', size, now))
+                    'VALUES (?, ?, ?, ?, ?, ?)', (idea_id, stored, f'{label}.{output_format}', 'audio', size, now))
                 current = row[0] or 'text'
                 new_type = 'audio' if current in ('text', 'audio') else 'mixed'
                 conn.execute('UPDATE ideas SET media_type = ?, has_media = 1 WHERE id = ?', (new_type, idea_id))
@@ -460,19 +482,19 @@ def _run(idea_id, user_id, username, key):
                     "UPDATE music_jobs SET status = 'done', progress = 1, title = ?, artist = ?, artwork = ?, "
                     'palette = ?, updated_at = ? WHERE idea_id = ? AND track = ?',
                     (got['title'], got['artist'], got['artwork'], json.dumps(palette) if palette else None,
-                     _now_utc(), idea_id, key))
+                     _now_utc(), idea_id, job))
                 if key.startswith('yt:'):
                     count_youtube_download(conn, now[:10], size)
                 conn.commit()
         finally:
             conn.close()
-        _set_job(idea_id, key, status='done', progress=1)
+        _set_job(idea_id, job, status='done', progress=1)
     except TooLarge:
         A.app.logger.info('music download skipped, over %d bytes: %s', MAX_BYTES, key)
-        _set_job(idea_id, key, status='error', progress=0, error=_TOO_LARGE_ERROR)
+        _set_job(idea_id, job, status='error', progress=0, error=_TOO_LARGE_ERROR)
     except Exception:
         A.app.logger.exception('music download failed for %s', key)
-        _set_job(idea_id, key, status='error', progress=0, error=_FRIENDLY_ERROR)
+        _set_job(idea_id, job, status='error', progress=0, error=_FRIENDLY_ERROR)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -495,17 +517,17 @@ def _note(idea_id):
     return (user_id, row[0], row[1] or ''), None
 
 
-def _track(conn, idea_id, key):
+def _track(conn, idea_id, key, output_format):
     row = conn.execute(
         "SELECT status, progress, error, title, artist, artwork, updated_at < datetime('now', ?), palette, phase "
         "FROM music_jobs WHERE idea_id = ? AND track = ?",
-        (f'-{STALE_SECONDS} seconds', idea_id, key)).fetchone()
-    track = {'key': key, 'source': key.split(':', 1)[0]}
-    done = _ready(conn, idea_id, key)
+        (f'-{STALE_SECONDS} seconds', idea_id, _job_track(key, output_format))).fetchone()
+    track = {'key': key, 'source': key.split(':', 1)[0], 'format': output_format}
+    done = _ready(conn, idea_id, key, output_format)
     if done:
         has_cover = os.path.isfile(_cover_path(done[0]))
         if not has_cover and row:
-            _backfill_cover(idea_id, key, done[0], row[5])
+            _backfill_cover(idea_id, key, output_format, done[0], row[5])
         palette = None
         if row and row[7]:
             try:
@@ -557,7 +579,7 @@ def music_status(idea_id):
         return jsonify({'enabled': False, 'tracks': []}), 200
     conn = A.get_conn()
     _schema(conn)
-    tracks = [_track(conn, idea_id, k) for k in track_keys(content)]
+    tracks = [_track(conn, idea_id, key, fmt) for key in track_keys(content) for fmt in FORMATS]
     left = max(DAILY_LIMIT - _used_today(conn, user_id), 0)
     conn.close()
     return jsonify({'enabled': True, 'tracks': tracks, 'left_today': left,
@@ -573,20 +595,26 @@ def music_download(idea_id):
     user_id, username, content = note
     if not _allowed(username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
-    key = str((request.get_json(silent=True) or {}).get('key') or '')
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({'error': 'Invalid download request.'}), 400
+    key = body.get('key')
+    output_format = body.get('format', DEFAULT_FORMAT)
+    if output_format not in FORMATS:
+        return jsonify({'error': 'Choose MP3 or M4A.'}), 400
     if key not in track_keys(content):
         return jsonify({'error': 'That song link is not in this note.'}), 400
 
     conn = A.get_conn()
     try:
-        if _ready(conn, idea_id, key):
-            return jsonify({'status': 'ready'}), 200
-        claimed = _claim(conn, idea_id, key, user_id)
+        claimed = _claim(conn, idea_id, key, user_id, output_format)
     finally:
         conn.close()
     if claimed == 'limit':
         return jsonify({'error': f'That\'s {DAILY_LIMIT} songs today. More tomorrow.'}), 429
     if claimed == 'busy':
         return jsonify({'status': 'downloading'}), 202
-    threading.Thread(target=_run, args=(idea_id, user_id, username, key), daemon=True).start()
+    if claimed == 'ready':
+        return jsonify({'status': 'ready'}), 200
+    threading.Thread(target=_run, args=(idea_id, user_id, username, key, output_format), daemon=True).start()
     return jsonify({'status': 'downloading'}), 202

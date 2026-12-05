@@ -97,7 +97,7 @@ const LIBRARY_SCREENS: Shown[] = [
 const DOWNLOAD_STEPS = [
   { title: "Paste a link and tap Download", text: "Save a YouTube link in a note. Open the note and tap Download below the video preview.", shot: "youtube-download", alt: "YouTube video preview and the Download button beneath it" },
   { title: "Watch the download", text: "The progress bar shows how much audio has downloaded.", shot: "youtube-progress", alt: "Think Tank showing YouTube audio download progress at 64 percent" },
-  { title: "Play it or save a copy", text: "The finished M4A file stays in the note and appears in Library. Tap Play or use Save to send a copy to your device.", shot: "youtube-ready", alt: "Finished audio attachment with Play and Save controls" },
+  { title: "Play it or save a copy", text: "The finished audio file stays in the note and appears in Library. Tap Play or use Save to send a copy to your device.", shot: "youtube-ready", alt: "Finished audio attachment with Play and Save controls" },
 ];
 
 const muted = { color: "var(--muted-foreground)" };
@@ -229,7 +229,7 @@ export default function AboutPage() {
         <section id="youtube-audio" aria-labelledby="youtube-heading" className="scroll-mt-36 space-y-3">
           <h2 id="youtube-heading" className="text-2xl font-bold">Download audio from YouTube</h2>
           <p className="text-sm" style={muted}>
-            Save the audio from a YouTube video alongside your notes. YouTube Music and Spotify track links also work.
+            Save audio from a YouTube video as MP3 or M4A alongside your notes. YouTube Music and Spotify track links also work.
           </p>
           <ol className="grid gap-4 md:grid-cols-3">
             {DOWNLOAD_STEPS.map(({ title, text, shot, alt }, index) => (
@@ -242,7 +242,7 @@ export default function AboutPage() {
               </li>
             ))}
           </ol>
-          <p className="text-xs" style={muted}>Song downloads are available to invited accounts, up to 15 per day.</p>
+          <p className="text-xs" style={muted}>Invited accounts can download up to 30 songs per day. MP3 is selected by default.</p>
         </section>
 
         <section id="library" aria-labelledby="library-heading" className="scroll-mt-36 space-y-3">

@@ -78,7 +78,8 @@ def ensure_youtube_schema(cursor):
         FROM music_jobs j JOIN idea_media m ON m.id = (
             SELECT MIN(candidate.id) FROM idea_media candidate
             WHERE candidate.idea_id = j.idea_id AND candidate.media_type = 'audio'
-              AND substr(candidate.filename, -19) = '.yt-' || substr(j.track, 4) || '.m4a'
+              AND substr(candidate.filename, -19) = '.yt-' || substr(j.track, 4, 11) ||
+                CASE WHEN substr(j.track, -4) = '.mp3' THEN '.mp3' ELSE '.m4a' END
         )
         WHERE j.status = 'done' AND j.track LIKE 'yt:%' AND date(m.created_at) IS NOT NULL
         GROUP BY substr(m.created_at, 1, 10)

@@ -54,7 +54,7 @@ export function displayName(filename: string | null | undefined): string {
   return base.replace(/_+/g, " ").trim();
 }
 
-const SONG_SUFFIX = /\.(yt|sp)-([A-Za-z0-9_-]+)\.m4a$/;
+const SONG_SUFFIX = /\.(yt|sp)-([A-Za-z0-9_-]+)\.(?:mp3|m4a)$/;
 
 export interface TrackInfo {
   title: string;
@@ -64,7 +64,7 @@ export interface TrackInfo {
 }
 
 /** Title and artist from a stored audio filename. Downloads are saved as
- *  "Artist - Title.<source>-<id>.m4a"; an uploaded mix keeps its own name. */
+ *  "Artist - Title.<source>-<id>.<format>"; an uploaded mix keeps its own name. */
 export function trackInfo(filename: string | null | undefined): TrackInfo {
   filename = filename ?? "";
   const base = filename.slice(filename.lastIndexOf("/") + 1).replace(/^\d+_/, "");

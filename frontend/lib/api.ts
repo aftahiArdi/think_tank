@@ -529,8 +529,11 @@ export async function testNotify() {
 
 // --- Songs from YouTube Music / Spotify links (music.py) ---
 
+export type MusicFormat = "mp3" | "m4a";
+
 export interface MusicTrack {
   key: string;
+  format: MusicFormat;
   source: "yt" | "sp";
   status: "idle" | "downloading" | "ready" | "error";
   progress: number;
@@ -549,11 +552,11 @@ export async function fetchMusic(ideaId: number) {
   return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; left_today?: number; daily_limit?: number }>(res);
 }
 
-export async function downloadMusic(ideaId: number, key: string) {
+export async function downloadMusic(ideaId: number, key: string, format: MusicFormat) {
   const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key }),
+    body: JSON.stringify({ key, format }),
   });
   return handleResponse<{ status: string }>(res);
 }
