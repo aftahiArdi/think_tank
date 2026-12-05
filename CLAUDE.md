@@ -192,6 +192,7 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 - `GET /ideas?links=1` and `GET /ideas/search?...&links=1` return only notes with links; combinable with `q` and `tag_id`; thread replies are included, as with tags. Search shows a Links chip at the start of the tag row (`components/search/links-chip.tsx`, `leading` prop on `TagChips`); browsing pages newest-first with "Show more".
 - Period fonts for newer themes, in `app/themes-artists.css` (files in `public/themes/fonts/`, OFL, listed in `public/themes/LICENSES.md`): Goudy Bookletter 1911 (Marigold, Willow), Fraktur headings + EB Garamond (Dürer's Sky), Old Standard (Haeckel), Selawik (Aero, Aero Pool), Cabin Sketch headings (Blackboard). Lilies and Retroism keep theirs on purpose.
 - Player state lives on `globalThis.__ttPlayer` (`lib/player.ts`), so if a deploy leaves an open app running two copies of the module, the bar and the song still share one player.
+- `lib/audio-resume.ts` is shared by the song player and voice memo player. It stores each audio file's position per account in the current browser or installed PWA and clears the position when playback finishes.
 
 ## Upload and page security
 
@@ -211,3 +212,7 @@ State logic lives in pure functions so it can be model-checked: every reachable 
 - `frontend/lib/machines/recorder.ts`, `outbox.ts` → `cd frontend && npm run verify`
 
 When changing one of these machines, change the reducer, then re-run its checker. Components only dispatch events and perform the side effects the reducer allows.
+
+## Personal reliability experiments
+
+Start with the [ranked handoff](docs/superpowers/plans/2026-12-05-personal-reliability-handoff.md). The [synthetic lab](bench/personal-lab/README.md) includes repeatable tests and the measurements behind the storage and scaling decisions.

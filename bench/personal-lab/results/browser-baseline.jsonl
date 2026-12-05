@@ -1,0 +1,8 @@
+{"name":"home ready to capture","distribution":{"samples":5,"p50":116,"p95":214,"max":214}}
+{"name":"tap capture to editor","distribution":{"samples":5,"p50":54,"p95":86,"max":86}}
+{"name":"tap save to note visible","distribution":{"samples":5,"p50":36,"p95":44,"max":44}}
+{"name":"shared-starred requests before search","distribution":{"samples":5,"p50":1,"p95":1,"max":1}}
+{"name":"personal search to results","distribution":{"samples":5,"p50":179,"p95":182,"max":182}}
+{"name":"search API requests for one typed query","distribution":{"samples":5,"p50":1,"p95":1,"max":1}}
+{"name":"warm home ready to capture","distribution":{"samples":5,"p50":61,"p95":62,"max":62}}
+Offline capture survived closing and reopening, then synced exactly once.

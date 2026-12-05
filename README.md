@@ -93,6 +93,7 @@ Both services run as Docker containers via Docker Compose.
 1. **Cookie auth:** `proxy.ts` checks the `think_tank_auth` HMAC cookie. The `/api/flask` and `/api/whoami` handlers verify it again themselves. Unauthenticated page requests go to `/login`; API requests get a 401. The cookie lasts a year and is renewed with use.
 2. **Device token:** a second signed token kept in app storage, exchanged for fresh cookies if iOS drops them.
 3. **Internal API key:** Flask runs inside the Docker network. The Next.js API verifies the login cookie before forwarding a user identity with `INTERNAL_API_KEY`. Capture clients use their own account-bound credential.
+4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
 
 ### Shortcuts and other capture clients
 
@@ -105,7 +106,6 @@ docker compose exec flask python capture_credentials.py issue YOUR_USERNAME "iPh
 Use the printed `Authorization: Bearer …` value as the request header in the client. Point the client at your Think Tank HTTPS origin with `POST /api/flask/ideas` for JSON with a `content` field, or `POST /api/flask/upload` for multipart `idea_id` and `file` fields. The older JSON capture format also works at `POST /api/flask/add_note`. The credential selects the account and can only create notes or attach files to that account's notes. Replace any previous `:6000` URLs in existing clients when deploying.
 
 Keep the printed token private and save the credential ID for revocation. To revoke it, run `docker compose exec flask python capture_credentials.py revoke CREDENTIAL_ID`. The legacy shared to-do endpoints are available only to trusted internal services.
-4. **Face ID lock:** `BiometricGate` wraps all pages and uses WebAuthn. Unlocked state lives in `sessionStorage` only and clears when the PWA is closed.
 
 ## Sign in with Google (optional)
 
@@ -401,3 +401,7 @@ cd frontend && npm run verify     # exhaustive model check of the recorder and o
 - `uploads/` — media files, bind-mounted from `./uploads`. Per-user subdirs: `uploads/<username>/`, `uploads/avatars/`.
 - Both are gitignored. Never delete, never commit.
 - Back up `notes.db` regularly — the whole app's state lives in that one file. A simple `cp notes.db notes.db.bak-$(date +%Y%m%d)` in cron is enough.
+
+## Performance experiments
+
+See the [personal reliability handoff](docs/superpowers/plans/2026-12-05-personal-reliability-handoff.md) for the implementation order and the [synthetic lab](bench/personal-lab/README.md) for repeatable benchmarks.

@@ -1,0 +1,297 @@
+{
+  "method": "Mac arm64 Colima, loopback, 10 synthetic accounts, 6000 seeded notes, no real device or WAN; timings in milliseconds",
+  "personal_read_p95_median_of_three_runs": {
+    "10": {
+      "direct": 37,
+      "single": 32,
+      "double": 26
+    },
+    "25": {
+      "direct": 146,
+      "single": 83,
+      "double": 74
+    },
+    "50": {
+      "direct": 131,
+      "single": 112,
+      "double": 113
+    }
+  },
+  "frontend_stop": {
+    "mode": "failover",
+    "concurrency": 10,
+    "group": "failover reads",
+    "samples": 72,
+    "p50": 11,
+    "p95": 18,
+    "max": 2015,
+    "failures": 0,
+    "upstreams": [
+      "172.18.0.3:3004",
+      "172.18.0.4:3004",
+      "172.18.0.4:3004, 172.18.0.3:3004"
+    ]
+  },
+  "shared_api_stop": {
+    "topology": "two nextjs replicas, shared flask down",
+    "personalReadHttpStatus": 500
+  },
+  "browser_baseline": [
+    {
+      "name": "home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 116,
+        "p95": 214,
+        "max": 214
+      }
+    },
+    {
+      "name": "tap capture to editor",
+      "distribution": {
+        "samples": 5,
+        "p50": 54,
+        "p95": 86,
+        "max": 86
+      }
+    },
+    {
+      "name": "tap save to note visible",
+      "distribution": {
+        "samples": 5,
+        "p50": 36,
+        "p95": 44,
+        "max": 44
+      }
+    },
+    {
+      "name": "shared-starred requests before search",
+      "distribution": {
+        "samples": 5,
+        "p50": 1,
+        "p95": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "personal search to results",
+      "distribution": {
+        "samples": 5,
+        "p50": 179,
+        "p95": 182,
+        "max": 182
+      }
+    },
+    {
+      "name": "search API requests for one typed query",
+      "distribution": {
+        "samples": 5,
+        "p50": 1,
+        "p95": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "warm home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 61,
+        "p95": 62,
+        "max": 62
+      }
+    }
+  ],
+  "browser_candidate": [
+    {
+      "name": "home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 122,
+        "p95": 195,
+        "max": 195
+      }
+    },
+    {
+      "name": "tap capture to editor",
+      "distribution": {
+        "samples": 5,
+        "p50": 61,
+        "p95": 76,
+        "max": 76
+      }
+    },
+    {
+      "name": "tap save to note visible",
+      "distribution": {
+        "samples": 5,
+        "p50": 42,
+        "p95": 43,
+        "max": 43
+      }
+    },
+    {
+      "name": "shared-starred requests before search",
+      "distribution": {
+        "samples": 5,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    {
+      "name": "personal search to results",
+      "distribution": {
+        "samples": 5,
+        "p50": 179,
+        "p95": 188,
+        "max": 188
+      }
+    },
+    {
+      "name": "search API requests for one typed query",
+      "distribution": {
+        "samples": 5,
+        "p50": 9,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    {
+      "name": "warm home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 62,
+        "p95": 87,
+        "max": 87
+      }
+    }
+  ],
+  "browser_baseline_repeat": [
+    {
+      "name": "home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 113,
+        "p95": 132,
+        "max": 132
+      }
+    },
+    {
+      "name": "tap capture to editor",
+      "distribution": {
+        "samples": 5,
+        "p50": 62,
+        "p95": 69,
+        "max": 69
+      }
+    },
+    {
+      "name": "tap save to note visible",
+      "distribution": {
+        "samples": 5,
+        "p50": 34,
+        "p95": 42,
+        "max": 42
+      }
+    },
+    {
+      "name": "shared-starred requests before search",
+      "distribution": {
+        "samples": 5,
+        "p50": 1,
+        "p95": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "personal search to results",
+      "distribution": {
+        "samples": 5,
+        "p50": 181,
+        "p95": 183,
+        "max": 183
+      }
+    },
+    {
+      "name": "search API requests for one typed query",
+      "distribution": {
+        "samples": 5,
+        "p50": 1,
+        "p95": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "warm home ready to capture",
+      "distribution": {
+        "samples": 5,
+        "p50": 57,
+        "p95": 68,
+        "max": 68
+      }
+    }
+  ],
+  "database_only": [
+    {
+      "engine": "sqlite",
+      "concurrency": 1,
+      "opsPerSec": 3911,
+      "p95ms": {
+        "recent": 0.01,
+        "search": 1.52,
+        "save": 0.07
+      }
+    },
+    {
+      "engine": "postgres",
+      "concurrency": 1,
+      "opsPerSec": 5964,
+      "p95ms": {
+        "recent": 0.11,
+        "search": 0.33,
+        "save": 0.19
+      }
+    },
+    {
+      "engine": "sqlite",
+      "concurrency": 10,
+      "opsPerSec": 2417,
+      "p95ms": {
+        "recent": 0.1,
+        "search": 36.62,
+        "save": 1.39
+      }
+    },
+    {
+      "engine": "postgres",
+      "concurrency": 10,
+      "opsPerSec": 16528,
+      "p95ms": {
+        "recent": 0.93,
+        "search": 1.32,
+        "save": 1.26
+      }
+    },
+    {
+      "engine": "sqlite",
+      "concurrency": 25,
+      "opsPerSec": 1881,
+      "p95ms": {
+        "recent": 0.23,
+        "search": 92.23,
+        "save": 6.63
+      }
+    },
+    {
+      "engine": "postgres",
+      "concurrency": 25,
+      "opsPerSec": 15595,
+      "p95ms": {
+        "recent": 2.42,
+        "search": 3.91,
+        "save": 4.44
+      }
+    }
+  ],
+  "resumable_transfer": "tusd recovered its 1 MiB offset after recreating the container, then completed a byte-identical 2 MiB synthetic file."
+}

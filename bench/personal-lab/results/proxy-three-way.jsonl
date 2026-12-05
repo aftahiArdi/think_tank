@@ -1,0 +1,27 @@
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 24, "p95": 36, "max": 37, "failures": 0, "upstreams": [], "topology": "direct", "round": 1}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 20, "p95": 31, "max": 35, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 1}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 19, "p95": 31, "max": 34, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 1}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 18, "p95": 26, "max": 29, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 2}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 22, "p95": 37, "max": 42, "failures": 0, "upstreams": [], "topology": "direct", "round": 2}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 20, "p95": 32, "max": 34, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 2}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 20, "p95": 40, "max": 43, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 3}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 18, "p95": 26, "max": 28, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 3}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 28, "p95": 74, "max": 88, "failures": 0, "upstreams": [], "topology": "direct", "round": 3}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 43, "p95": 146, "max": 154, "failures": 0, "upstreams": [], "topology": "direct", "round": 1}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 75, "p95": 181, "max": 226, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 1}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 45, "p95": 69, "max": 83, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 1}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 39, "p95": 96, "max": 98, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "topology": "double", "round": 2}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 40, "p95": 70, "max": 104, "failures": 0, "upstreams": [], "topology": "direct", "round": 2}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 38, "p95": 62, "max": 68, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 2}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 45, "p95": 83, "max": 104, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 3}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 37, "p95": 74, "max": 98, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 3}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 43, "p95": 222, "max": 224, "failures": 0, "upstreams": [], "topology": "direct", "round": 3}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 115, "p95": 241, "max": 260, "failures": 0, "upstreams": [], "topology": "direct", "round": 1}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 64, "p95": 122, "max": 132, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 1}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 70, "p95": 113, "max": 135, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 1}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 66, "p95": 94, "max": 111, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "topology": "double", "round": 2}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 75, "p95": 131, "max": 160, "failures": 0, "upstreams": [], "topology": "direct", "round": 2}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 71, "p95": 112, "max": 128, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 2}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 72, "p95": 104, "max": 121, "failures": 0, "upstreams": ["172.18.0.3:3004"], "topology": "single", "round": 3}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 69, "p95": 115, "max": 141, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "topology": "double", "round": 3}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 75, "p95": 105, "max": 114, "failures": 0, "upstreams": [], "topology": "direct", "round": 3}

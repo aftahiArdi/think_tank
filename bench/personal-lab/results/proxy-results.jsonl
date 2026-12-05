@@ -1,0 +1,18 @@
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 26, "p95": 50, "max": 54, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 1}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 19, "p95": 25, "max": 32, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "replicas": "double", "round": 1}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 17, "p95": 21, "max": 26, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "replicas": "double", "round": 2}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 22, "p95": 28, "max": 31, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 2}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 23, "p95": 52, "max": 54, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 3}
+{"mode": "personal", "concurrency": 10, "group": "personal reads", "samples": 120, "p50": 21, "p95": 36, "max": 39, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "replicas": "double", "round": 3}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 44, "p95": 66, "max": 73, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 1}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 40, "p95": 57, "max": 62, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "replicas": "double", "round": 1}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 40, "p95": 62, "max": 78, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "replicas": "double", "round": 2}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 40, "p95": 66, "max": 81, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 2}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 45, "p95": 75, "max": 82, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 3}
+{"mode": "personal", "concurrency": 25, "group": "personal reads", "samples": 300, "p50": 43, "p95": 72, "max": 80, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "replicas": "double", "round": 3}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 70, "p95": 114, "max": 135, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 1}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 65, "p95": 103, "max": 125, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "replicas": "double", "round": 1}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 71, "p95": 109, "max": 128, "failures": 0, "upstreams": ["172.18.0.3:3004", "172.18.0.4:3004"], "replicas": "double", "round": 2}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 71, "p95": 112, "max": 124, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 2}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 86, "p95": 146, "max": 184, "failures": 0, "upstreams": ["172.18.0.3:3004"], "replicas": "single", "round": 3}
+{"mode": "personal", "concurrency": 50, "group": "personal reads", "samples": 600, "p50": 83, "p95": 139, "max": 168, "failures": 0, "upstreams": ["172.18.0.4:3004", "172.18.0.3:3004"], "replicas": "double", "round": 3}

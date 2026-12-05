@@ -1,0 +1,49 @@
+diff --git a/frontend/components/home-client.tsx b/frontend/components/home-client.tsx
+index f68f60c..b779a7a 100644
+--- a/frontend/components/home-client.tsx
++++ b/frontend/components/home-client.tsx
+@@ -260,13 +260,14 @@ export function HomeClient() {
+   // Search always works against the unfiltered feed — narrowing the date window
+   // shouldn't silently narrow search results too.
+   const search = useSearch();
+-  const { posts: starredFeedPosts, unstarPost } = useStarredFeedPosts();
++  const showStarred = activeTab === "ideas" && feedMode === "starred";
++  const { posts: starredFeedPosts, unstarPost } = useStarredFeedPosts(showStarred);
+
+   // Starred ideas come from their own endpoint so the tab covers the user's full
+   // history, not just the currently-paginated feed. Only fetched when the starred
+   // tab is opened to keep cold-start cost off the main feed.
+   const { data: starredResp, mutate: mutateStarred } = useSWR(
+-    activeTab === "ideas" && feedMode === "starred" ? "starred-ideas" : null,
++    showStarred ? "starred-ideas" : null,
+     () => fetchStarredIdeas(),
+   );
+   // Timestamps are stored as "YYYY-MM-DD HH:MM:SS" — lexicographic compare matches chronological.
+diff --git a/frontend/lib/hooks/use-feed.ts b/frontend/lib/hooks/use-feed.ts
+index cca16f5..aae5f39 100644
+--- a/frontend/lib/hooks/use-feed.ts
++++ b/frontend/lib/hooks/use-feed.ts
+@@ -54,8 +54,8 @@ export function useFeed() {
+   return { posts, isLoading, mutate, removePost, starPost, unstarPost };
+ }
+
+-export function useStarredFeedPosts() {
+-  const { data, isLoading, mutate } = useSWR("feed-starred", fetchStarredFeedPosts, {
++export function useStarredFeedPosts(enabled = true) {
++  const { data, isLoading, mutate } = useSWR(enabled ? "feed-starred" : null, fetchStarredFeedPosts, {
+     revalidateOnFocus: true,
+     dedupingInterval: 5000,
+   });
+diff --git a/frontend/lib/hooks/use-search.ts b/frontend/lib/hooks/use-search.ts
+index 6a627c1..aed383b 100644
+--- a/frontend/lib/hooks/use-search.ts
++++ b/frontend/lib/hooks/use-search.ts
+@@ -4,7 +4,7 @@ import type { Idea } from "@/lib/types";
+ import { feedViewState } from "@/lib/feed-view-state";
+
+ // Text results land fast enough to feel instant while typing.
+-const TEXT_DEBOUNCE_MS = 150;
++const TEXT_DEBOUNCE_MS = 90;
+ const PAGE = 50;
+
+ export function useSearch() {

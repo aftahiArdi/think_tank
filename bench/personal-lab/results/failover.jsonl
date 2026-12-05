@@ -1,0 +1,1 @@
+{"mode":"failover","concurrency":10,"group":"failover reads","samples":72,"p50":11,"p95":18,"max":2015,"failures":0,"upstreams":["172.18.0.3:3004","172.18.0.4:3004","172.18.0.4:3004, 172.18.0.3:3004"]}

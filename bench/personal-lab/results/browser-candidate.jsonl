@@ -1,0 +1,7 @@
+{"name":"home ready to capture","distribution":{"samples":5,"p50":122,"p95":195,"max":195}}
+{"name":"tap capture to editor","distribution":{"samples":5,"p50":61,"p95":76,"max":76}}
+{"name":"tap save to note visible","distribution":{"samples":5,"p50":42,"p95":43,"max":43}}
+{"name":"shared-starred requests before search","distribution":{"samples":5,"p50":0,"p95":0,"max":0}}
+{"name":"personal search to results","distribution":{"samples":5,"p50":179,"p95":188,"max":188}}
+{"name":"search API requests for one typed query","distribution":{"samples":5,"p50":9,"p95":9,"max":9}}
+{"name":"warm home ready to capture","distribution":{"samples":5,"p50":62,"p95":87,"max":87}}

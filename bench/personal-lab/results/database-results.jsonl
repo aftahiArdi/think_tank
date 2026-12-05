@@ -1,0 +1,6 @@
+{"engine": "sqlite", "concurrency": 1, "opsPerSec": 3911, "p95ms": {"recent": 0.01, "search": 1.52, "save": 0.07}}
+{"engine": "postgres", "concurrency": 1, "opsPerSec": 5964, "p95ms": {"recent": 0.11, "search": 0.33, "save": 0.19}}
+{"engine": "sqlite", "concurrency": 10, "opsPerSec": 2417, "p95ms": {"recent": 0.1, "search": 36.62, "save": 1.39}}
+{"engine": "postgres", "concurrency": 10, "opsPerSec": 16528, "p95ms": {"recent": 0.93, "search": 1.32, "save": 1.26}}
+{"engine": "sqlite", "concurrency": 25, "opsPerSec": 1881, "p95ms": {"recent": 0.23, "search": 92.23, "save": 6.63}}
+{"engine": "postgres", "concurrency": 25, "opsPerSec": 15595, "p95ms": {"recent": 2.42, "search": 3.91, "save": 4.44}}
