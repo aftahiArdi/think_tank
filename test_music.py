@@ -9,6 +9,7 @@ import pytest
 
 import app as flask_app
 import music
+import music_playlists
 from test_google_auth import cl as base_cl, ident, SERVER  # noqa: F401
 
 VID = "dQw4w9WgXcQ"
@@ -91,6 +92,67 @@ def test_both_kinds_in_one_note_keep_their_order():
     assert music.track_keys(f"https://open.spotify.com/track/{SP} then {LINK}") == [f"sp:{SP}", KEY]
 
 
+PLAYLIST_ID = "OLAK5uy_syntheticAlbumExample"
+PLAYLIST = f"https://music.youtube.com/playlist?list={PLAYLIST_ID}&si=synthetic"
+
+
+def test_playlist_detection_uses_exact_hosts_and_playlist_id():
+    text = f"{PLAYLIST} https://open.spotify.com/intl-en/playlist/{SP} {PLAYLIST}"
+    assert music_playlists.playlist_keys(text) == [f"yt:{PLAYLIST_ID}", f"sp:{SP}"]
+    assert music_playlists.playlist_keys(PLAYLIST.replace("youtube.com", "youtube.com.example")) == []
+    assert music_playlists.playlist_keys(LINK + "&list=" + PLAYLIST_ID) == []
+    assert music_playlists.playlist_keys(f"https://evil.example/?redirect={PLAYLIST}") == []
+
+
+def test_playlist_must_be_in_note_and_only_listed_tracks_can_download(cl, monkeypatch):
+    sql("UPDATE ideas SET content = ? WHERE id = 50", (PLAYLIST,))
+    calls = []
+
+    def load(ident):
+        calls.append(ident)
+        return "Synthetic YouTube album", [
+            {"id": VID, "title": "First track"},
+            {"id": VID, "title": "First track"},
+            {"id": "aaaaaaaaaaa", "title": "Unavailable", "availability": "private"},
+        ], False
+
+    monkeypatch.setattr(music_playlists, "_youtube", load)
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    music_url = "/ideas/50/music"
+    playlist_url = music_url + "/playlist"
+    playlist_key = f"yt:{PLAYLIST_ID}"
+    first = cl.get(music_url, headers=ME).get_json()
+    assert first["playlists"][0]["entries"] is None and first["tracks"] == []
+    assert cl.post(playlist_url, json={"key": "yt:DifferentPlaylistId"}, headers=ME).status_code == 400
+    assert cl.post(music_url, json={"key": KEY}, headers=ME).status_code == 400
+    for _ in range(2):
+        result = cl.post(playlist_url, json={"key": playlist_key}, headers=ME)
+        assert result.status_code == 200
+        assert result.get_json()["entries"] == [{"key": KEY, "title": "First track"}]
+    assert calls == [PLAYLIST_ID]
+    assert cl.post(music_url, json={"key": "yt:aaaaaaaaaaa"}, headers=ME).status_code == 400
+    assert cl.post(music_url, json={"key": KEY}, headers=ME).status_code == 202
+    assert wait(cl, "ready")["url"].endswith(f".yt-{VID}.mp3")
+
+
+def test_spotify_playlist_handles_current_and_legacy_item_fields():
+    class Spotify:
+        def playlist(self, ident, fields):
+            return {"name": "Synthetic Spotify playlist"}
+
+        def playlist_items(self, ident, **options):
+            assert options["limit"] == 50
+            return {"items": [
+                {"item": {"id": SP, "name": "First track", "type": "track"}},
+                {"track": {"id": "1" * 22, "name": "Second track", "type": "track"}},
+                {"item": {"id": "2" * 22, "name": "Podcast", "type": "episode"}},
+            ], "next": None}
+
+    result = music_playlists.load_playlist(f"sp:{SP}", Spotify)
+    assert result["title"] == "Synthetic Spotify playlist"
+    assert [entry["key"] for entry in result["entries"]] == [f"sp:{SP}", "sp:" + "1" * 22]
+
+
 def test_default_download_attaches_an_mp3_to_the_note(cl, monkeypatch):
     monkeypatch.setattr(music, "_fetch", fake_fetch)
     first = cl.get("/ideas/50/music", headers=ME).get_json()
@@ -110,7 +172,7 @@ def test_default_download_attaches_an_mp3_to_the_note(cl, monkeypatch):
     assert part.status_code == 206 and part.data == b"audio"
 
 
-def test_existing_m4a_can_be_kept_alongside_a_new_mp3(cl, monkeypatch):
+def test_existing_m4a_exports_as_mp3_without_a_second_attachment(cl, monkeypatch):
     monkeypatch.setattr(music, "_fetch", fake_fetch)
     assert cl.post("/ideas/50/music", json={"key": KEY, "format": "m4a"}, headers=ME).status_code == 202
     for _ in range(200):
@@ -122,11 +184,44 @@ def test_existing_m4a_can_be_kept_alongside_a_new_mp3(cl, monkeypatch):
     assert (mp3["format"], mp3["status"]) == ("mp3", "idle")
     assert m4a["url"].endswith(f".yt-{VID}.m4a")
     assert cl.get(m4a["url"].replace("/api/flask", ""), headers=ME).mimetype == "audio/mp4"
-    assert cl.post("/ideas/50/music", json={"key": KEY, "format": "m4a"}, headers=ME).status_code == 200
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 200
+
+    def encode(command, *, stdout, **kwargs):
+        assert command[0] == "ffmpeg" and "libmp3lame" in command
+        stdout.write(b"encoded-mp3")
+
+    monkeypatch.setattr(music.subprocess, "run", encode)
+    export = m4a["url"].replace("/api/flask/uploads/", "/music/export/mp3/")
+    assert cl.get(export, headers={"X-Think-Tank-User": "nobody"}).status_code == 404
+    saved = cl.get(export, headers=ME)
+    assert saved.status_code == 200 and saved.mimetype == "audio/mpeg"
+    assert saved.data == b"encoded-mp3"
+    assert saved.headers["Cache-Control"] == "private, no-store"
+    assert sql("SELECT COUNT(*) FROM idea_media") == [(1,)]
+    assert cl.get("/ideas/50/music", headers=ME).get_json()["left_today"] == 29
+
+
+def test_remove_download_preserves_the_note_and_unrelated_files(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
     assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 202
-    assert wait(cl, "ready")["url"].endswith(f".yt-{VID}.mp3")
-    assert sql("SELECT COUNT(*) FROM idea_media") == [(2,)]
-    assert cl.get("/ideas/50/music", headers=ME).get_json()["left_today"] == 28
+    mp3 = wait(cl, "ready")["url"]
+    m4a = upload(cl, f"legacy.yt-{VID}.m4a", "audio/mp4").get_json()["url"]
+    doc = upload(cl, "keep.txt", "text/plain").get_json()["url"]
+    note = sql("SELECT content FROM ideas WHERE id = 50")
+
+    assert cl.delete("/ideas/50/music", json={"key": KEY}, headers={"X-Think-Tank-User": "other"}).status_code == 404
+    removed = cl.delete("/ideas/50/music", json={"key": KEY}, headers=ME)
+    assert removed.status_code == 200
+    assert set(removed.get_json()["urls"]) == {mp3, m4a}
+    assert sql("SELECT content FROM ideas WHERE id = 50") == note
+    assert sql("SELECT media_type, has_media FROM ideas WHERE id = 50") == [("file", 1)]
+    for url in (mp3, m4a):
+        assert not os.path.exists(url.removeprefix("/api/flask/"))
+        assert cl.get(url.replace("/api/flask", ""), headers=ME).status_code == 404
+    assert cl.get(doc.replace("/api/flask", ""), headers=ME).status_code == 200
+    assert cl.get("/ideas/50/music", headers=ME).get_json()["left_today"] == 29
+    again = cl.delete("/ideas/50/music", json={"key": KEY}, headers=ME)
+    assert again.status_code == 200 and again.get_json()["urls"] == []
 
 
 @pytest.mark.parametrize("output_format", ["wav", None, ["mp3"]])

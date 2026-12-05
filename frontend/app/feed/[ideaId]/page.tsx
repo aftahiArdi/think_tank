@@ -10,7 +10,7 @@ import { fetchFeedIdea, starFeedPost, unstarFeedPost } from "@/lib/api";
 import { formatDate, formatTime } from "@/lib/utils/dates";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
 import { FileCard, SongRow, noteTracks } from "@/components/music/attachments";
-import { isVoiceMemo } from "@/lib/media";
+import { isVoiceMemo, uniqueAttachments } from "@/lib/media";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
@@ -29,7 +29,8 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
   const { data: idea, isLoading } = useSWR(`feed-idea-${id}`, () => fetchFeedIdea(id));
 
   const isStarred = starredOverride ?? idea?.viewer_starred ?? false;
-  const sharedTracks = idea ? noteTracks({ id: idea.id, media: idea.media }) : [];
+  const sharedMedia = uniqueAttachments(idea?.media ?? []);
+  const sharedTracks = idea ? noteTracks({ id: idea.id, media: sharedMedia }) : [];
 
   const handleStarToggle = async () => {
     if (!idea) return;
@@ -147,7 +148,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
           {/* Media */}
           {idea.media.length > 0 && (
             <div data-sticker-anchor className="space-y-3">
-              {idea.media.map((m) =>
+              {sharedMedia.map((m) =>
                 m.media_type === "video" ? (
                   <video
                     key={m.id}

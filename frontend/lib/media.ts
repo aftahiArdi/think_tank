@@ -79,6 +79,32 @@ export function trackInfo(filename: string | null | undefined): TrackInfo {
   return { title: text || "Untitled", artist: null, key };
 }
 
+/** Show one copy of a linked song per note, preferring an existing MP3. */
+export function uniqueAttachments<T extends {
+  filename?: string | null;
+  url?: string | null;
+  media_type: string;
+  idea_id?: number;
+}>(items: readonly T[]): T[] {
+  const unique: T[] = [];
+  const positions = new Map<string, number>();
+  for (const item of items) {
+    const name = mediaName(item);
+    const song = item.media_type === "audio" ? trackInfo(name).key : null;
+    if (song) {
+      const key = `${item.idea_id ?? ""}:${song}`;
+      const previous = positions.get(key);
+      if (previous !== undefined) {
+        if (fileExtension(name) === "mp3" && fileExtension(mediaName(unique[previous])) !== "mp3") unique[previous] = item;
+        continue;
+      }
+      positions.set(key, unique.length);
+    }
+    unique.push(item);
+  }
+  return unique;
+}
+
 export function isVoiceMemo(m: { filename?: string | null; url?: string | null; media_type: string }): boolean {
   return m.media_type === "audio" && /(^|\/)\d+_voice-memo\.[a-z0-9]+$/i.test(mediaName(m));
 }
@@ -102,6 +128,19 @@ export function musicKeys(text: string): string[] {
     if (key && !out.includes(key)) out.push(key);
   }
   return out;
+}
+
+export function hasMusicPlaylist(text: string): boolean {
+  for (const candidate of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
+    try {
+      const url = new URL(candidate[0].replace(/[.,;:!?)]*$/, ""));
+      if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(url.hostname)) {
+        if (/^\/playlist\/?$/.test(url.pathname) && /^[a-zA-Z0-9_-]{10,120}$/.test(url.searchParams.get("list") ?? "")) return true;
+      }
+      if (url.hostname === "open.spotify.com" && /^\/(?:intl-[a-z-]+\/)?playlist\/[a-zA-Z0-9]{22}\/?$/.test(url.pathname)) return true;
+    } catch { /* Ignore malformed URLs within note text. */ }
+  }
+  return false;
 }
 
 /** Where the server keeps a downloaded song's cover. Same access rule as the

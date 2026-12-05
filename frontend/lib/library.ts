@@ -1,6 +1,6 @@
 // Pure helpers for the Library tab (library.py on the server). No DOM, so
 // verify/test-library.ts can check them.
-import { coverUrl, isVoiceMemo, musicKeys, trackInfo } from "./media";
+import { coverUrl, fileExtension, isVoiceMemo, musicKeys, trackInfo, uniqueAttachments } from "./media";
 
 export const LIBRARY_TYPES = [
   { key: "audio", label: "Audio" },
@@ -65,7 +65,7 @@ export function toTrack(item: MediaItem) {
 
 /** What plays after `item`: the loaded songs. A voice memo plays alone. */
 export function audioQueue(items: MediaItem[], item: MediaItem) {
-  return (isVoiceMemo(item) ? [item] : items.filter((m) => !isVoiceMemo(m))).map(toTrack);
+  return (isVoiceMemo(item) ? [item] : uniqueAttachments(items.filter((m) => !isVoiceMemo(m)))).map(toTrack);
 }
 
 export type ViewMode = "list" | "grid";
@@ -91,5 +91,6 @@ export function searchPlaceholder(type: LibraryType): string {
 /** The note's downloaded copy of the song at `url`, if there is one. */
 export function songFor<T extends { filename: string }>(url: string, audio: T[]): T | null {
   const keys = musicKeys(url);
-  return audio.find((m) => { const key = trackInfo(m.filename).key; return !!key && keys.includes(key); }) ?? null;
+  const matches = audio.filter((m) => { const key = trackInfo(m.filename).key; return !!key && keys.includes(key); });
+  return matches.find((m) => fileExtension(m.filename) === "mp3") ?? matches[0] ?? null;
 }

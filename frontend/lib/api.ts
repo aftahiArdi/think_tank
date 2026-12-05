@@ -531,6 +531,14 @@ export async function testNotify() {
 
 export type MusicFormat = "mp3" | "m4a";
 
+export interface MusicPlaylist {
+  key: string;
+  source: "yt" | "sp";
+  title: string | null;
+  entries: { key: string; title: string }[] | null;
+  truncated: boolean;
+}
+
 export interface MusicTrack {
   key: string;
   format: MusicFormat;
@@ -549,7 +557,16 @@ export interface MusicTrack {
 
 export async function fetchMusic(ideaId: number) {
   const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`);
-  return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; left_today?: number; daily_limit?: number }>(res);
+  return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; playlists?: MusicPlaylist[]; left_today?: number; daily_limit?: number }>(res);
+}
+
+export async function loadMusicPlaylist(ideaId: number, key: string) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/music/playlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  return handleResponse<MusicPlaylist>(res);
 }
 
 export async function downloadMusic(ideaId: number, key: string, format: MusicFormat) {
@@ -559,6 +576,15 @@ export async function downloadMusic(ideaId: number, key: string, format: MusicFo
     body: JSON.stringify({ key, format }),
   });
   return handleResponse<{ status: string }>(res);
+}
+
+export async function removeMusicDownload(ideaId: number, key: string) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  return handleResponse<{ urls: string[]; media_type: import("./types").Idea["media_type"]; has_media: boolean }>(res);
 }
 
 // --- Stickers ---

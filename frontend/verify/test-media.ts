@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachmentKind, displayName, extendedQueue, fileExtension, formatBytes, isVoiceMemo, musicKeys, trackInfo, mediaName } from "../lib/media";
+import { attachmentKind, displayName, extendedQueue, fileExtension, formatBytes, hasMusicPlaylist, isVoiceMemo, musicKeys, trackInfo, mediaName, uniqueAttachments } from "../lib/media";
+
+test("one attachment per linked song per note, with MP3 preferred", () => {
+  const audio = (filename: string, idea_id: number) => ({ filename, media_type: "audio", idea_id });
+  const old = audio("Song.yt-dQw4w9WgXcQ.m4a", 1);
+  const preferred = audio("Song.yt-dQw4w9WgXcQ.mp3", 1);
+  const differentNote = audio("Song.yt-dQw4w9WgXcQ.m4a", 2);
+  const recording = audio("voice-memo.m4a", 1);
+  assert.deepEqual(uniqueAttachments([old, recording, preferred, differentNote]), [preferred, recording, differentNote]);
+});
+
+test("detects YouTube Music and Spotify playlists on their own hosts", () => {
+  assert.equal(hasMusicPlaylist("https://music.youtube.com/playlist?list=OLAK5uy_syntheticAlbumExample&si=test"), true);
+  assert.equal(hasMusicPlaylist("https://open.spotify.com/intl-en/playlist/4cOdK2wGLETKBW3PvgPWqT?si=test"), true);
+  assert.equal(hasMusicPlaylist("https://youtube.com.example/playlist?list=OLAK5uy_syntheticAlbumExample"), false);
+  assert.equal(hasMusicPlaylist("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_syntheticAlbumExample"), false);
+});
 
 test("songs downloaded from a link read as artist and title", () => {
   assert.deepEqual(trackInfo("aardi/50_The_Band_-_Song__Name___Live.yt-dQw4w9WgXcQ.mp3"), {

@@ -229,7 +229,7 @@ export default function AboutPage() {
         <section id="youtube-audio" aria-labelledby="youtube-heading" className="scroll-mt-36 space-y-3">
           <h2 id="youtube-heading" className="text-2xl font-bold">Download audio from YouTube</h2>
           <p className="text-sm" style={muted}>
-            Save audio from a YouTube video as MP3 or M4A alongside your notes. YouTube Music and Spotify track links also work.
+            Save audio from YouTube or Spotify links as MP3 or M4A alongside your notes. For a playlist, open its track list and choose a song.
           </p>
           <ol className="grid gap-4 md:grid-cols-3">
             {DOWNLOAD_STEPS.map(({ title, text, shot, alt }, index) => (

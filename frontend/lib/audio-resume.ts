@@ -10,10 +10,15 @@ export function bindAudioResume(audio: HTMLAudioElement, src: string): () => voi
   let position = 0;
   const url = new URL(src, window.location.href);
   const keyFor = (user: string) => `tt-audio-position:${encodeURIComponent(user)}:${url.origin}${url.pathname}`;
+  let olderKey: string | undefined;
   try {
     username = getCurrentUsername();
     if (!username || !["http:", "https:"].includes(url.protocol)) return () => {};
-    const stored = Number(localStorage.getItem(keyFor(username)));
+    const key = keyFor(username);
+    if (/\.(?:yt-[A-Za-z0-9_-]{11}|sp-[A-Za-z0-9]{22})\.mp3$/.test(url.pathname)) {
+      olderKey = key.slice(0, -4) + ".m4a";
+    }
+    const stored = Number(localStorage.getItem(key) ?? (olderKey ? localStorage.getItem(olderKey) : null));
     if (Number.isFinite(stored) && stored > 0) position = stored;
   } catch {
     return () => {};
@@ -31,7 +36,10 @@ export function bindAudioResume(audio: HTMLAudioElement, src: string): () => voi
     try {
       if (getCurrentUsername() !== username) return;
       if (time > 0) localStorage.setItem(key, String(time));
-      else localStorage.removeItem(key);
+      else {
+        localStorage.removeItem(key);
+        if (olderKey) localStorage.removeItem(olderKey);
+      }
       saved = time;
       lastWrite = performance.now();
     } catch { /* Playback still works if browser storage is unavailable. */ }

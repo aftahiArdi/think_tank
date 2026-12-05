@@ -169,7 +169,9 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 
 ## Music, files and saving to device (2026-12-04)
 
-- **Song downloads** (`music.py`): YouTube and Spotify track links offer **MP3** by default and **M4A** as a second choice. MP3 is encoded at 192 kbps, and M4A can reuse the original AAC stream. Spotify links are matched to YouTube Music by spotDL. Each format is stored as its own audio attachment. Files over 500 MB are skipped.
+- **Song downloads** (`music.py`): YouTube and Spotify track links offer **MP3** by default and **M4A** as a second choice before importing. Spotify links are matched to YouTube Music by spotDL. Each note has one playable row per linked song, preferring MP3 if an older note has both formats. Save MP3 exports an existing M4A via FFmpeg without creating another attachment. Files over 500 MB are skipped.
+- **Playlists** (`music_playlists.py`): YouTube, YouTube Music, and Spotify playlist links show a track picker on the note. Playlist metadata is loaded on demand, cached for one hour, and capped at the first 100 entries. Each selected track uses the existing song downloader and daily limit. A track must come from a playlist linked in the caller's own note.
+- **Remove download** removes the linked song's stored audio and artwork from the owner's note. The note, link, remaining attachments, and recorded download count stay in place.
   - `GET /ideas/<id>/music` returns `{enabled, tracks, left_today, daily_limit}`; `POST /ideas/<id>/music {key}` returns 202 downloading, 200 ready, 403, 400, 404 or 429.
   - Job state is in the `music_jobs` table (created on first use; safe with several workers and across restarts; a job silent for 180 s is retried).
   - The limit is 30 downloads per person per Vancouver day. Failed downloads do not count.

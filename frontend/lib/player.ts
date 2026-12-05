@@ -234,6 +234,17 @@ export function extendQueue(next: Track[]) {
   if (queue) set({ queue });
 }
 
+export function removeFromQueue(urls: string[]) {
+  const track = hub.state.track;
+  if (!track) return;
+  if (urls.includes(track.src)) {
+    close();
+    return;
+  }
+  const queue = hub.state.queue.filter((entry) => !urls.includes(entry.src));
+  set({ queue, index: queue.findIndex((entry) => entry.src === track.src) });
+}
+
 /** Stop and hide the player. */
 export function close() {
   if (hub.audio) {

@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
 import { IdeaThread, ParentLink } from "@/components/reflect/thread";
 import { FileCard, NoteSongs, SaveButton, saveItem } from "@/components/music/attachments";
-import { isVoiceMemo } from "@/lib/media";
+import { isVoiceMemo, uniqueAttachments } from "@/lib/media";
 import { StickerBoard } from "@/components/stickers/sticker-board";
 import type { IdeaMedia } from "@/lib/types";
 
@@ -166,6 +166,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
 
   // Drag from the left edge to go back, like a native iOS navigation stack.
   const swipeRef = useSwipeBack<HTMLDivElement>(() => goBack(router));
+  const attachments = uniqueAttachments(idea?.media ?? []);
 
   return (
     <div ref={swipeRef} className="min-h-screen overflow-x-clip" style={{ backgroundColor: "var(--background)", paddingBottom: `calc(env(safe-area-inset-bottom) + ${stickering ? 240 : 48}px)` }}>
@@ -351,12 +352,12 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
               : <LinkPreview content={idea.content} />
           )}
 
-          {idea.media.length > 1 && (
-            <div className="flex items-center justify-between -mb-1 px-1">
+          {attachments.length > 1 && (
+            <div className="flex items-center justify-between gap-3 px-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--muted-foreground)" }}>
-                {idea.media.length} attachments
+                {attachments.length} attachments
               </span>
-              <SaveButton items={idea.media.map(saveItem)} label="Save all" />
+              <SaveButton items={attachments.map(saveItem)} label="Save all" />
             </div>
           )}
 
@@ -364,9 +365,9 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
           <NoteSongs idea={idea} />
 
           {/* Media */}
-          {idea.media.length > 0 && (
+          {attachments.length > 0 && (
             <div data-sticker-anchor className="space-y-3">
-              {idea.media.map((m) =>
+              {attachments.map((m) =>
                 m.media_type === "video" ? (
                   <div key={m.id} className="space-y-1.5">
                     <video

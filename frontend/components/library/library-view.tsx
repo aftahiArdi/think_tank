@@ -18,7 +18,7 @@ import {
   LIBRARY_TYPES, audioQueue, libraryUrl, readView, searchPlaceholder, songFor, toTrack,
   type LibraryPage, type LibraryType, type LinkItem, type MediaItem, type ViewMode,
 } from "@/lib/library";
-import { displayName, fileExtension, isVoiceMemo, musicKeys } from "@/lib/media";
+import { displayName, fileExtension, hasMusicPlaylist, isVoiceMemo, musicKeys, uniqueAttachments } from "@/lib/media";
 import { extendQueue, play, usePlayer, type Track } from "@/lib/player";
 import { thumbUrl } from "@/lib/utils/thumb";
 import type { Idea, IdeaMedia } from "@/lib/types";
@@ -132,7 +132,7 @@ function LinkTile({ item, audio, queue, onOpen }: { item: LinkItem; audio: NonNu
           <span className="max-w-full truncate text-[11px]">{host}</span>
         </span>
       )}
-      {musicKeys(item.url).length > 0 && (
+      {(musicKeys(item.url).length > 0 || hasMusicPlaylist(item.url)) && (
         <span className="absolute top-1 right-1 rounded-full p-1 text-white" style={{ backgroundColor: "rgba(0,0,0,0.55)" }}><Download size={12} aria-label="Not downloaded" /></span>
       )}
     </Link>
@@ -250,7 +250,7 @@ export function LibraryView({ stamp }: { stamp?: string }) {
   }, [stamp, mutate]);
 
   const items = data?.flatMap((page) => page.items) ?? [];
-  const media = items.filter((i): i is MediaItem => i.kind === "media");
+  const media = uniqueAttachments(items.filter((i): i is MediaItem => i.kind === "media"));
   const links = items.filter((i): i is LinkItem => i.kind === "link");
   const nextPage = data?.[data.length - 1]?.next ?? null;
   const loadingMore = size > (data?.length ?? 0) && !error;
@@ -308,7 +308,8 @@ export function LibraryView({ stamp }: { stamp?: string }) {
   const list = () => {
     if (type === "audio") return media.map((m) => (
       <div key={m.id}>
-        <SongRow track={toTrack(m)} queue={audioQueue(media, m)} media={toMedia(m)} onOpen={openNote} />
+        <SongRow track={toTrack(m)} queue={audioQueue(media, m)} media={toMedia(m)} onOpen={openNote}
+          canRemove onRemoved={() => void mutate()} />
         <NoteLink ideaId={m.idea_id} snippet={m.snippet} timestamp={m.timestamp} />
       </div>
     ));

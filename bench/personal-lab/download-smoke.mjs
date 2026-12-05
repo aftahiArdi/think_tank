@@ -65,7 +65,7 @@ try {
   const format = page.getByRole("combobox", { name: "YouTube audio format" });
   assert.equal(await format.inputValue(), "mp3");
   assert.deepEqual(await format.locator("option").allTextContents(), ["MP3", "M4A"]);
-  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await page.getByRole("button", { name: "Download MP3", exact: true }).click();
   const musicProgress = page.getByRole("progressbar", { name: "YouTube audio download progress" });
   await page.getByText("Finding the song…", { exact: true }).waitFor();
   assert.equal(await musicProgress.getAttribute("aria-valuenow"), null);
@@ -78,6 +78,62 @@ try {
   await page.locator('[aria-valuenow="50"][aria-label="Save download progress"]').waitFor();
   await download;
   console.log("PASS: visible song stages and percentages, and attachment progress during a streamed download.");
+
+  const playlistNote = await context.request.post(origin + "/api/flask/ideas", {
+    data: { content: "https://music.youtube.com/playlist?list=OLAK5uy_syntheticAlbumExample&si=fixture" },
+  });
+  assert.equal(playlistNote.status(), 201);
+  await page.goto(origin + "/ideas/" + (await playlistNote.json()).id);
+  await page.getByRole("button", { name: "Load tracks" }).click();
+  await page.getByText("Synthetic playlist", { exact: true }).waitFor();
+  await page.getByText("First playlist track", { exact: true }).waitFor();
+  await page.getByText("Second playlist track", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Download MP3", exact: true }).first().click();
+  await page.getByText("Synthetic lab song", { exact: true }).first().waitFor();
+  console.log("PASS: the YouTube Music playlist reveals its tracks and downloads a selected track.");
+
+  const legacy = await context.request.post(origin + "/api/flask/ideas", {
+    data: { content: "https://youtu.be/dQw4w9WgXcQ" },
+  });
+  assert.equal(legacy.status(), 201);
+  const legacyId = (await legacy.json()).id;
+  await page.goto(origin + "/ideas/" + legacyId);
+  await page.getByRole("combobox", { name: "YouTube audio format" }).selectOption("m4a");
+  await page.getByRole("button", { name: "Download M4A", exact: true }).click();
+  const saveMp3 = page.getByRole("button", { name: "Save MP3", exact: true });
+  await saveMp3.waitFor();
+  const exported = page.waitForEvent("download");
+  await saveMp3.click();
+  assert.match((await exported).suggestedFilename(), /\.mp3$/);
+  const previous = await context.request.post(origin + "/api/flask/upload", {
+    multipart: {
+      idea_id: String(legacyId),
+      file: {
+        name: "Synthetic_lab_song.yt-dQw4w9WgXcQ.mp3",
+        mimeType: "audio/mpeg",
+        buffer: Buffer.from("old MP3 attachment fixture"),
+      },
+    },
+  });
+  assert.equal(previous.status(), 201);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await saveMp3.waitFor();
+  assert.equal(await saveMp3.count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Save all", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /^Download (MP3|M4A)$/ }).count(), 0);
+  const bounds = await saveMp3.boundingBox();
+  assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+  console.log("PASS: a legacy M4A exports as MP3, and duplicate formats show one Save MP3 action on a narrow screen.");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Remove download", exact: true }).click();
+  await saveMp3.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Download MP3", exact: true }).waitFor();
+  const keptNote = await context.request.get(origin + "/api/flask/ideas/" + legacyId);
+  assert.equal(keptNote.status(), 200);
+  assert.equal((await keptNote.json()).content, "https://youtu.be/dQw4w9WgXcQ");
+  console.log("PASS: removing the saved song preserves its note and source link.");
+
   const share = origin + "/api/flask/feed/share/" + noteID;
   assert.equal((await context.request.post(share)).status(), 201);
   await login(independentlySignedIn, "collector");

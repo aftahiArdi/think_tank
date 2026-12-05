@@ -16,14 +16,19 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import tempfile
 import json
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
+from werkzeug.utils import safe_join
 
+from locks import file_lock
+import music_playlists
 from operations import count_youtube_download
 
 bp = Blueprint('music', __name__)
@@ -55,6 +60,7 @@ _TOO_LARGE_ERROR = "This one's over 500 MB, so it was skipped."
 DAILY_LIMIT = 30  # downloads per person per Vancouver day; failed downloads don't count
 FORMATS = ('mp3', 'm4a')
 DEFAULT_FORMAT = FORMATS[0]
+_LEGACY_M4A = re.compile(r'\.(?:yt-[A-Za-z0-9_-]{11}|sp-[A-Za-z0-9]{22})\.m4a$')
 
 
 def track_keys(text: str) -> list:
@@ -86,6 +92,10 @@ def _suffix(key: str, output_format: str) -> str:
 def _job_track(key: str, output_format: str) -> str:
     # Keep earlier M4A jobs addressable by their original primary key.
     return key if output_format == 'm4a' else f'{key}.{output_format}'
+
+
+def _attachment_lock(idea_id, key):
+    return file_lock(f'music-attachment-{idea_id}-{key.replace(":", "-")}')
 
 
 # --- downloading ---
@@ -152,23 +162,37 @@ _spotdl = None
 _spotdl_lock = threading.Lock()
 
 
-def _spotify_match(track_id):
-    """(YouTube Music video id, title, artist, cover url) for a Spotify track."""
+def _spotdl_instance():
     global _spotdl
     from spotdl import Spotdl
-    from spotdl.types.song import Song
     from spotdl.utils.config import DEFAULT_CONFIG
 
-    with _spotdl_lock:  # one client per process; spotDL keeps global state
-        if _spotdl is None:
-            _spotdl = Spotdl(
-                client_id=DEFAULT_CONFIG['client_id'],
-                client_secret=DEFAULT_CONFIG['client_secret'],
-                downloader_settings={'audio_providers': ['youtube-music'], 'simple_tui': True,
-                                     'log_level': 'ERROR'},
-            )
+    if _spotdl is None:
+        _spotdl = Spotdl(
+            client_id=DEFAULT_CONFIG['client_id'],
+            client_secret=DEFAULT_CONFIG['client_secret'],
+            downloader_settings={'audio_providers': ['youtube-music'], 'simple_tui': True,
+                                 'log_level': 'ERROR'},
+        )
+    return _spotdl
+
+
+def _spotify_client():
+    from spotdl.utils.spotify import SpotifyClient
+
+    with _spotdl_lock:
+        _spotdl_instance()
+        return SpotifyClient()
+
+
+def _spotify_match(track_id):
+    """(YouTube Music video id, title, artist, cover url) for a Spotify track."""
+    from spotdl.types.song import Song
+
+    with _spotdl_lock:
+        spotdl = _spotdl_instance()
         song = Song.from_url(f'https://open.spotify.com/track/{track_id}')
-        url = _spotdl.downloader.search(song)
+        url = spotdl.downloader.search(song)
     vid = _VIDEO_ID.search(url.split('?', 1)[-1]) if url else None
     if not vid:
         raise RuntimeError('no YouTube Music match')
@@ -309,8 +333,16 @@ def _backfill_cover(idea_id, key, output_format, song_filename, artwork):
         try:
             jpeg, palette = _fetch_cover(key, artwork)
             if jpeg:
-                _write_cover(song_filename, jpeg)
-                _set_job(idea_id, _job_track(key, output_format), palette=json.dumps(palette))
+                import app as A
+                with _attachment_lock(idea_id, key):
+                    conn = A.get_conn()
+                    try:
+                        saved = _ready(conn, idea_id, key, output_format)
+                    finally:
+                        conn.close()
+                    if saved and saved[0] == song_filename:
+                        _write_cover(song_filename, jpeg)
+                        _set_job(idea_id, _job_track(key, output_format), palette=json.dumps(palette))
         except Exception:
             import app as A
             A.app.logger.exception('cover backfill failed for %s', key)
@@ -349,6 +381,7 @@ def _schema(conn):
                 conn.execute(f'ALTER TABLE music_jobs ADD COLUMN {name} {decl}')
             except sqlite3.OperationalError:
                 pass  # another worker added it first
+    music_playlists.ensure_schema(conn)
 
 
 def _now_utc():
@@ -383,7 +416,7 @@ def _claim(conn, idea_id, key, user_id, output_format) -> str:
     _schema(conn)
     conn.execute('BEGIN IMMEDIATE')
     try:
-        if _ready(conn, idea_id, key, output_format):
+        if any(_ready(conn, idea_id, key, fmt) for fmt in FORMATS):
             conn.rollback()
             return 'ready'
         cutoff = f'-{STALE_SECONDS} seconds'
@@ -457,37 +490,38 @@ def _run(idea_id, user_id, username, key, output_format):
         except Exception:
             cover, palette = None, None
 
-        conn = A.get_conn()
-        try:
-            # Checked in the same transaction as the insert: a note deleted while
-            # the song downloaded gets nothing attached and leaves no file behind.
-            conn.execute('BEGIN IMMEDIATE')
-            row = conn.execute('SELECT media_type FROM ideas WHERE id = ? AND user_id = ?',
-                               (idea_id, user_id)).fetchone()
-            if row is None or _ready(conn, idea_id, key, output_format):
-                conn.rollback()
-            else:
-                os.replace(got['path'], dest)
-                if cover:
-                    _write_cover(stored, cover)
-                now = datetime.now(A.VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
-                conn.execute(
-                    'INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) '
-                    'VALUES (?, ?, ?, ?, ?, ?)', (idea_id, stored, f'{label}.{output_format}', 'audio', size, now))
-                current = row[0] or 'text'
-                new_type = 'audio' if current in ('text', 'audio') else 'mixed'
-                conn.execute('UPDATE ideas SET media_type = ?, has_media = 1 WHERE id = ?', (new_type, idea_id))
-                # Same transaction: the song never shows as ready without its title.
-                conn.execute(
-                    "UPDATE music_jobs SET status = 'done', progress = 1, title = ?, artist = ?, artwork = ?, "
-                    'palette = ?, updated_at = ? WHERE idea_id = ? AND track = ?',
-                    (got['title'], got['artist'], got['artwork'], json.dumps(palette) if palette else None,
-                     _now_utc(), idea_id, job))
-                if key.startswith('yt:'):
-                    count_youtube_download(conn, now[:10], size)
-                conn.commit()
-        finally:
-            conn.close()
+        with _attachment_lock(idea_id, key):
+            conn = A.get_conn()
+            try:
+                # Checked in the same transaction as the insert: a note deleted while
+                # the song downloaded gets nothing attached and leaves no file behind.
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT media_type FROM ideas WHERE id = ? AND user_id = ?',
+                                   (idea_id, user_id)).fetchone()
+                if row is None or any(_ready(conn, idea_id, key, fmt) for fmt in FORMATS):
+                    conn.rollback()
+                else:
+                    os.replace(got['path'], dest)
+                    if cover:
+                        _write_cover(stored, cover)
+                    now = datetime.now(A.VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
+                    conn.execute(
+                        'INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) '
+                        'VALUES (?, ?, ?, ?, ?, ?)', (idea_id, stored, f'{label}.{output_format}', 'audio', size, now))
+                    current = row[0] or 'text'
+                    new_type = 'audio' if current in ('text', 'audio') else 'mixed'
+                    conn.execute('UPDATE ideas SET media_type = ?, has_media = 1 WHERE id = ?', (new_type, idea_id))
+                    # Same transaction: the song never shows as ready without its title.
+                    conn.execute(
+                        "UPDATE music_jobs SET status = 'done', progress = 1, title = ?, artist = ?, artwork = ?, "
+                        'palette = ?, updated_at = ? WHERE idea_id = ? AND track = ?',
+                        (got['title'], got['artist'], got['artwork'], json.dumps(palette) if palette else None,
+                         _now_utc(), idea_id, job))
+                    if key.startswith('yt:'):
+                        count_youtube_download(conn, now[:10], size)
+                    conn.commit()
+            finally:
+                conn.close()
         _set_job(idea_id, job, status='done', progress=1)
     except TooLarge:
         A.app.logger.info('music download skipped, over %d bytes: %s', MAX_BYTES, key)
@@ -568,6 +602,93 @@ def music_cover(filename):
     return res
 
 
+@bp.route('/music/export/mp3/<path:filename>', methods=['GET'])
+def export_mp3(filename):
+    """Save a legacy song as MP3 without adding another attachment."""
+    import app as A
+
+    path = safe_join('uploads', filename)
+    if not path or not _LEGACY_M4A.search(filename) or not A._can_view_upload(filename):
+        return jsonify({'error': 'Not found'}), 404
+    if not os.path.isfile(path):
+        return jsonify({'error': 'Not found'}), 404
+
+    output = tempfile.TemporaryFile()
+    try:
+        subprocess.run(
+            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', path, '-vn', '-threads', '1',
+             '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
+            stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=90,
+        )
+        size = output.tell()
+        if size > MAX_BYTES:
+            output.close()
+            return jsonify({'error': _TOO_LARGE_ERROR}), 413
+        output.seek(0)
+        response = send_file(output, mimetype='audio/mpeg', as_attachment=True,
+                             download_name=os.path.basename(filename)[:-4] + '.mp3')
+        response.content_length = size
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+    except (OSError, subprocess.SubprocessError):
+        output.close()
+        return jsonify({'error': "Couldn't make an MP3 copy. Try again in a bit."}), 502
+
+
+@bp.route('/ideas/<int:idea_id>/music', methods=['DELETE'])
+def music_remove(idea_id):
+    import app as A
+    note, err = _note(idea_id)
+    if err:
+        return err
+    user_id, _, _ = note
+    body = request.get_json(silent=True)
+    key = body.get('key') if isinstance(body, dict) else None
+    if not isinstance(key, str) or not re.fullmatch(r'(yt:[A-Za-z0-9_-]{11}|sp:[A-Za-z0-9]{22})', key):
+        return jsonify({'error': 'Choose a downloaded song.'}), 400
+
+    suffixes = [_suffix(key, fmt) for fmt in FORMATS]
+    with _attachment_lock(idea_id, key):
+        conn = A.get_conn()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = conn.execute(
+                "DELETE FROM idea_media WHERE idea_id = ? AND media_type = 'audio' "
+                "AND substr(filename, ?) IN (?, ?) RETURNING filename",
+                (idea_id, -len(suffixes[0]), *suffixes),
+            ).fetchall()
+            kinds = [row[0] for row in conn.execute(
+                'SELECT DISTINCT media_type FROM idea_media WHERE idea_id = ?', (idea_id,)
+            )]
+            media_type = kinds[0] if len(kinds) == 1 else 'mixed' if kinds else 'text'
+            if rows:
+                conn.execute(
+                    'UPDATE ideas SET media_type = ?, has_media = ? WHERE id = ? AND user_id = ?',
+                    (media_type, int(bool(kinds)), idea_id, user_id),
+                )
+            filenames = {row[0] for row in rows}
+            unreferenced = [name for name in filenames if not conn.execute(
+                'SELECT 1 FROM idea_media WHERE filename = ? LIMIT 1', (name,)
+            ).fetchone()]
+            conn.commit()
+        finally:
+            conn.close()
+        for name in unreferenced:
+            for root, relative in [('uploads', name), (COVER_DIR, name + '.jpg')]:
+                path = safe_join(root, relative)
+                if not path:
+                    continue
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    A.app.logger.warning('Could not unlink a removed music attachment', exc_info=True)
+    return jsonify({'urls': [f'/api/flask/uploads/{name}' for name in filenames],
+                    'media_type': media_type, 'has_media': bool(kinds)})
+
+
 @bp.route('/ideas/<int:idea_id>/music', methods=['GET'])
 def music_status(idea_id):
     import app as A
@@ -578,12 +699,52 @@ def music_status(idea_id):
     if not _allowed(username):
         return jsonify({'enabled': False, 'tracks': []}), 200
     conn = A.get_conn()
-    _schema(conn)
-    tracks = [_track(conn, idea_id, key, fmt) for key in track_keys(content) for fmt in FORMATS]
-    left = max(DAILY_LIMIT - _used_today(conn, user_id), 0)
-    conn.close()
-    return jsonify({'enabled': True, 'tracks': tracks, 'left_today': left,
-                    'daily_limit': DAILY_LIMIT}), 200
+    try:
+        _schema(conn)
+        playlists = [music_playlists.describe_playlist(conn, key) for key in music_playlists.playlist_keys(content)]
+        keys = track_keys(content)
+        if playlists:
+            jobs = {row[0] for row in conn.execute('SELECT track FROM music_jobs WHERE idea_id = ?', (idea_id,))}
+            keys.extend(
+                entry['key'] for playlist in playlists for entry in (playlist['entries'] or [])
+                if any(_job_track(entry['key'], fmt) in jobs for fmt in FORMATS)
+            )
+        tracks = [_track(conn, idea_id, key, fmt) for key in dict.fromkeys(keys) for fmt in FORMATS]
+        left = max(DAILY_LIMIT - _used_today(conn, user_id), 0)
+    finally:
+        conn.close()
+    return jsonify({'enabled': True, 'tracks': tracks, 'playlists': playlists,
+                    'left_today': left, 'daily_limit': DAILY_LIMIT}), 200
+
+
+@bp.route('/ideas/<int:idea_id>/music/playlist', methods=['POST'])
+def music_playlist(idea_id):
+    import app as A
+    note, err = _note(idea_id)
+    if err:
+        return err
+    _, username, content = note
+    if not _allowed(username):
+        return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
+    body = request.get_json(silent=True)
+    key = body.get('key') if isinstance(body, dict) else None
+    if key not in music_playlists.playlist_keys(content):
+        return jsonify({'error': 'That playlist link is not in this note.'}), 400
+
+    conn = A.get_conn()
+    try:
+        music_playlists.ensure_schema(conn)
+        with file_lock(f'music-playlist-{key.replace(":", "-")}'):
+            if music_playlists.cached_playlist(conn, key, fresh=True) is None:
+                try:
+                    playlist = music_playlists.load_playlist(key, _spotify_client)
+                except Exception:
+                    A.app.logger.warning('Could not load a %s playlist', key.split(':', 1)[0])
+                    return jsonify({'error': "Couldn't load this playlist. Open it on its source site or try again."}), 502
+                music_playlists.store_playlist(conn, key, playlist)
+        return jsonify(music_playlists.describe_playlist(conn, key)), 200
+    finally:
+        conn.close()
 
 
 @bp.route('/ideas/<int:idea_id>/music', methods=['POST'])
@@ -602,11 +763,20 @@ def music_download(idea_id):
     output_format = body.get('format', DEFAULT_FORMAT)
     if output_format not in FORMATS:
         return jsonify({'error': 'Choose MP3 or M4A.'}), 400
-    if key not in track_keys(content):
-        return jsonify({'error': 'That song link is not in this note.'}), 400
+    if not isinstance(key, str):
+        return jsonify({'error': 'Choose a song from this note.'}), 400
 
     conn = A.get_conn()
     try:
+        if key not in track_keys(content):
+            music_playlists.ensure_schema(conn)
+            allowed = any(
+                entry['key'] == key
+                for playlist_key in music_playlists.playlist_keys(content)
+                for entry in (music_playlists.cached_playlist(conn, playlist_key) or {}).get('entries', [])
+            )
+            if not allowed:
+                return jsonify({'error': 'That song link is not in this note.'}), 400
         claimed = _claim(conn, idea_id, key, user_id, output_format)
     finally:
         conn.close()
