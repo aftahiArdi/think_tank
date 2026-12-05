@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect, useCallback } from "react";
 import { Play, Pause } from "lucide-react";
+import { bindAudioResume } from "@/lib/audio-resume";
 
 // Deterministic fake waveform from a seed string
 function generateBars(count: number, seed: string): number[] {
@@ -47,43 +48,60 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onMeta = () => setDuration(audio.duration);
-    const onEnded = () => {
+    const stopFrames = () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    };
+    const onMeta = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+    const onPosition = () => setCurrentTime(audio.currentTime);
+    const onPlay = () => {
+      setPlaying(true);
+      stopFrames();
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    const onPause = () => {
       setPlaying(false);
+      onPosition();
+      stopFrames();
+    };
+    const onEnded = () => {
+      onPause();
       setCurrentTime(0);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
 
     audio.addEventListener("loadedmetadata", onMeta);
     audio.addEventListener("durationchange", onMeta);
+    audio.addEventListener("seeked", onPosition);
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
+    const releasePosition = bindAudioResume(audio, src);
+    onMeta();
+    onPosition();
 
     return () => {
+      releasePosition();
       audio.removeEventListener("loadedmetadata", onMeta);
       audio.removeEventListener("durationchange", onMeta);
+      audio.removeEventListener("seeked", onPosition);
+      audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      stopFrames();
     };
-  }, []);
+  }, [src, tick]);
 
-  const toggle = async () => {
+  const toggle = () => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (playing) {
-      audio.pause();
-      setPlaying(false);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    } else {
-      await audio.play();
-      setPlaying(true);
-      rafRef.current = requestAnimationFrame(tick);
-    }
+    if (audio.paused) void audio.play().catch(() => {});
+    else audio.pause();
   };
 
   const seek = (pct: number) => {
     const audio = audioRef.current;
     if (!audio || !duration) return;
-    const t = pct * duration;
+    const t = Math.max(0, Math.min(pct, 1)) * duration;
     audio.currentTime = t;
     setCurrentTime(t);
   };
@@ -100,7 +118,7 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
       className="rounded-2xl p-4 select-none"
       style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
     >
-      <audio ref={audioRef} src={src} preload="metadata" />
+      <audio key={src} ref={audioRef} src={src} preload="metadata" />
 
       {/* Waveform — tappable to seek */}
       <div
@@ -136,6 +154,7 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
         {/* Play/pause */}
         <button
           onClick={toggle}
+          aria-label={playing ? "Pause voice memo" : "Play voice memo"}
           className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 active:scale-95 transition-transform"
           style={{
             backgroundColor: "var(--primary)",
@@ -152,6 +171,7 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
         <div className="flex-1 space-y-1.5 min-w-0">
           <input
             type="range"
+            aria-label="Voice memo position"
             min={0}
             max={duration || 1}
             step={0.05}

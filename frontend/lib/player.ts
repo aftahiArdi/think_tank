@@ -12,6 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import { extendedQueue, skipTarget } from "@/lib/media";
+import { bindAudioResume } from "@/lib/audio-resume";
 
 export interface Track {
   /** Unique per attachment: the upload URL. */
@@ -49,6 +50,7 @@ interface Hub {
   audio: HTMLAudioElement | null;
   listeners: Set<() => void>;
   bufferTimer: ReturnType<typeof setTimeout> | null;
+  releasePosition?: () => void;
 }
 const hub: Hub = (() => {
   if (typeof window === "undefined") {
@@ -175,9 +177,11 @@ export function play(track: Track, queue: Track[] = [track]) {
 function load(queue: Track[], index: number) {
   const a = element();
   const track = queue[index];
+  hub.releasePosition?.();
   set({ track, queue, index, duration: 0, error: false });
   startBuffering();
   a.src = track.src;
+  hub.releasePosition = bindAudioResume(a, track.src);
   syncMetadata();
   a.play().catch(() => { stopBuffering(); set({ playing: false }); });
 }
@@ -233,6 +237,8 @@ export function extendQueue(next: Track[]) {
 /** Stop and hide the player. */
 export function close() {
   if (hub.audio) {
+    hub.releasePosition?.();
+    hub.releasePosition = undefined;
     hub.audio.pause();
     hub.audio.removeAttribute("src");
     hub.audio.load(); // releases the network connection and buffered hub.audio
