@@ -1,0 +1,43 @@
+# Baseline
+
+2026-12-04, live image (music release), gunicorn `-w 1 --threads 8`, database copy, 8-thread i7-3615QM, load generator on the same machine.
+
+## each
+```
+    14.3ms     25.7KB errors=0 /ideas
+    16.5ms     93.0KB errors=0 /ideas?limit=200
+     4.2ms     11.9KB errors=0 /feed
+     3.4ms      0.3KB errors=0 /feed/starred
+    14.3ms     22.4KB errors=0 /ideas/search?q=the
+    10.9ms      4.1KB errors=0 /ideas/day-counts
+     9.7ms      0.3KB errors=0 /ideas/random
+    13.8ms      3.6KB errors=0 /ideas/rewind
+    20.1ms     26.5KB errors=0 /ideas/on-this-day
+     9.3ms      4.8KB errors=0 /ideas/starred
+    20.7ms    411.1KB errors=0 /ideas/stats-data
+    62.0ms      6.6KB errors=0 /stats/overview
+     6.8ms      1.5KB errors=0 /stats/wrapped
+    14.5ms      0.5KB errors=0 /leaderboard
+     3.2ms      0.1KB errors=0 /categories
+     3.1ms      0.4KB errors=0 /tags
+     3.3ms      1.1KB errors=0 /moods
+     3.1ms      0.1KB errors=0 /profile
+     3.2ms      0.1KB errors=0 /capsules
+     2.9ms      0.1KB errors=0 /notify/settings
+     5.2ms     28.9KB errors=0 /ideas/by-date
+     2.9ms      0.6KB errors=0 /ideas/<id>
+     3.2ms      0.0KB errors=0 /ideas/<id>/thread
+     2.5ms      0.0KB errors=0 /ideas/<id>/music
+     3.9ms     10.3KB errors=0 /uploads/thumb
+     7.2ms    814.6KB errors=0 /uploads
+errors=0
+```
+
+## mix
+```
+c=  1    118 req/s p50=    4.9 p95=   20.0 p99=   59.5ms errors=0
+c=  5    155 req/s p50=   15.4 p95=  125.2 p99=  236.4ms errors=0
+c= 10    119 req/s p50=   41.9 p95=  357.1 p99=  713.2ms errors=0
+c= 25    120 req/s p50=  152.5 p95=  542.7 p99=  841.6ms errors=0
+c= 50    120 req/s p50=  330.3 p95=  750.1 p99= 1026.0ms errors=0
+```
