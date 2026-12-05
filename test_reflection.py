@@ -26,7 +26,8 @@ def client(tmp_path, monkeypatch):
             id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT, timestamp DATETIME NOT NULL,
             embedding BLOB, media_type TEXT DEFAULT 'text', has_media INTEGER DEFAULT 0,
             starred INTEGER DEFAULT 0, category_id INTEGER, latitude REAL, longitude REAL,
-            location_name TEXT, client_id TEXT, parent_id INTEGER, prompt TEXT,
+            location_name TEXT,
+            in_thread INTEGER NOT NULL DEFAULT 0, client_id TEXT, parent_id INTEGER, prompt TEXT,
             user_id INTEGER NOT NULL DEFAULT 1)"""
     )
     conn.execute("CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT, color TEXT)")
@@ -229,3 +230,9 @@ def test_prompt_list_is_well_formed():
     assert len(prompts) >= 30
     assert len({p["id"] for p in prompts}) == len(prompts)
     assert all(p["text"] and p["method"] and p["source"] for p in prompts)
+
+
+def test_overview_accepts_date_only_timestamp(client):
+    seed(client, [("a", "2026-12-01"), ("b", "2026-12-01 09:30:00")])
+    s = client.get("/stats/overview").get_json()
+    assert (s["total"], s["active_days"], s["hours"][9], s["hours"][0]) == (2, 1, 1, 1)

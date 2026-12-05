@@ -13,12 +13,12 @@ iPhone PWA
   → Tailscale Funnel (https://ardi.tail351339.ts.net)
   → Next.js 16.2.1 frontend (Docker, port 3004)
   → Flask API backend (Docker, port 6000)
-  → SQLite (notes.db) + uploads/
+  → SQLite (data/notes.db) + uploads/
 ```
 
-**Frontend:** Next.js App Router, React 19, TypeScript, Tailwind, shadcn/ui, SWR, Fuse.js, react-sketch-canvas, vaul (drawer), sonner (toasts)
+**Frontend:** Next.js App Router, React 19, TypeScript, Tailwind, shadcn/ui, SWR, Fuse.js, perfect-freehand (sketch pad ink), vaul (drawer), sonner (toasts)
 
-**Backend:** Flask + Gunicorn (1 worker, 4 threads), SQLite, Vancouver timezone throughout
+**Backend:** Flask + Gunicorn (4 workers, 4 threads; shared counters in `shared_state.py`, cross-process locks in `locks.py`), SQLite, Vancouver timezone throughout
 
 ## Running the app
 
@@ -57,7 +57,8 @@ Auth is skipped in middleware for: `/login`, `/api/auth/*`, `/api/flask/*`, `/ma
 ## Key files
 
 ```
-app.py                          Flask API (all endpoints)
+app.py                          Flask API (all endpoints except music)
+music.py                        Song downloads from YouTube Music / Spotify links
 Dockerfile.api                  Flask Docker image
 docker-compose.yml              Service definitions
 send_daily_email.py             Cron job — 8am daily email digest
@@ -83,7 +84,7 @@ frontend/
     ideas/smear-caret.tsx       Cursor smear for textareas (ported from collab-hub's editor)
     reflect/rewind.tsx          Rewind: full-screen swipe feed of old notes + "reply to past you" (Rewind tab)
     reflect/wrapped.tsx         Monthly Wrapped story slides
-    reflect/thread.tsx          Parent/replies shown on an idea's page
+    reflect/thread.tsx          Thread inside an idea (nested replies, composer) + "in reply to" link
     stats/stats-view.tsx        Stats tab (weekly streak first, book milestones, …) from GET /stats/overview
     stats/charts.tsx            Writing bars (W/M/6M/Y), month calendar, mood trend (W…All), time-of-day/weekday bars
     ui/aurora.tsx               Canvas wave animation (login page background)
@@ -99,9 +100,9 @@ frontend/
 
 ## Data
 
-- `notes.db` — SQLite, bind-mounted at `/home/ardi/Projects/think_tank/notes.db`. **Never delete. Never commit.**
+- `data/notes.db` — SQLite (WAL mode). The whole `data/` directory is bind-mounted to `/app/data` (`DB_PATH`), so `-wal`/`-shm` are shared with the host; never mount the `.db` file alone, and back up with `sqlite3 ... ".backup"`, not `cp`. **Never delete. Never commit.**
 - `uploads/` — media files, bind-mounted. Also never commit.
-- Both are gitignored. If they appear in `git status`, run `git rm --cached notes.db`.
+- Both are gitignored. If either appears in `git status`, `git rm --cached` it.
 
 ## SWR config
 
@@ -148,6 +149,10 @@ Daily AI summaries (Recap tab + 11:59 PM auto job), Ollama embeddings / "related
 - Rewind: one random "N months ago" note per first batch, rest random and shuffled; the client sends the last 300 cards it showed (`tt-rewind-recent`) as `exclude` on open, and starts over when that leaves nothing
 - Prompts: `frontend/lib/reflection-prompts.json` (310: therapy methods, philosophy, fiction, and themes from Ardi's Goodreads shelf), each with `method` + `source`; optional `kind: "thought"` marks an idea to sit with rather than a question (shown with a 💡 label)
 
+## Idea threads
+
+Reddit-style follow-ups inside an idea, private to its owner, text only. A reply is an `ideas` row with `parent_id` and `in_thread = 1` (`POST /ideas {parent_id, thread: true}`, sent through the outbox). Thread replies are left out of the main feed (except tag filtering), day counts, Rewind, Flashback and random; search and Starred still find them. `GET /ideas/<id>/thread` returns the parent and all descendants as a flat list; `GET /ideas` adds `reply_count`. Every reply records location (`lib/capture-reply.ts`; a late GPS fix is filled in with `PUT /ideas/<id>/location`, which only fills blanks), respecting the "Attach location" setting; the thread view doesn't show it. Thread view: entries hang on a line below the idea, each headed by the gap since what it answers; the line or "Hide" folds a branch; composer sits at the end. Deleting a note moves its replies up to its parent, or into the feed if it had none. Rewind's "reply to past you" keeps `in_thread = 0`. Tests: `test_threads.py`.
+
 ## Time capsules and notifications
 
 - `capsules` table: sealed text (never returned by any endpoint) + `unlock_on`. `open_due_capsules()` turns due ones into ordinary notes dated when written (prompt line "📬 Time capsule, sealed …"); runs on `GET /capsules`, the first Rewind batch, and the notifier. Unread opened capsules lead Rewind (`capsule_id` on the item; client POSTs `/capsules/<id>/seen`) and show a banner on home.
@@ -161,6 +166,23 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
 - No virtual list in feed — `react-window` is installed but unused; "All" tab renders every idea
 - Images in idea cards not lazy-loaded (`loading="lazy"` missing)
 - Flask proxy in Next.js adds a network hop — could be bypassed for API calls if needed
+
+## Music, files and saving to device (2026-12-04)
+
+- **Song downloads** (`music.py`, a Flask blueprint registered at the end of `app.py`): a note containing a YouTube video link (`youtube.com/watch`, `m.`/`music.` subdomains, `youtu.be`) or a `https://open.spotify.com/track/…` link shows a Download button. Audio over 500 MB (`MAX_BYTES`) is skipped with a message and doesn't count toward the limit. yt-dlp saves the original AAC stream as **M4A** (no re-encode; FFmpeg converts only as a fallback). Spotify links go through spotDL 4.6, which only *matches* the track to YouTube Music; the audio still comes from YouTube. A song takes about 8 s (Spotify about 19 s cold). The file is stored as an ordinary `audio` attachment named `Artist - Title.<yt|sp>-<id>.m4a`.
+  - `GET /ideas/<id>/music` returns `{enabled, tracks, left_today, daily_limit}`; `POST /ideas/<id>/music {key}` returns 202 downloading, 200 ready, 403, 400, 404 or 429.
+  - Job state is in the `music_jobs` table (created on first use; safe with several workers and across restarts; a job silent for 180 s is retried).
+  - Limit: 15 songs per person per Vancouver day; failed downloads don't count.
+  - Who may download: the `MUSIC_USERS` env var (docker-compose default `aardi,alexag,aaronr,diva`; override in `.env`). Open-signup guests are never included.
+  - Image needs FFmpeg (static, `mwader/static-ffmpeg`) and Deno (yt-dlp's YouTube JS runtime). The image grew from about 416 MB to about 995 MB. yt-dlp breaks when YouTube changes: rebuild with `--no-cache` to pick up a new release.
+  - spotDL uses shared Spotify credentials it fetches at runtime. This is unofficial and against Spotify's terms, and may stop working without notice.
+  - Tests: `test_music.py`.
+- **Player**: `frontend/lib/player.ts` keeps one `<audio>` element outside React, so playback continues across screens and on the iPhone lock screen (Media Session: play/pause, ±15 s, scrub, previous/next within a note). `components/music/player-bar.tsx` has the mini bar and the full-screen sheet; progress is drawn with requestAnimationFrame, not React state.
+- **Documents**: PDF, Markdown, text, Office/iWork, CSV, JSON, EPUB, ZIP and 7z (`DOCUMENT_EXTS` in `app.py` and `frontend/lib/media.ts`, kept in sync) are stored with `media_type = 'file'`. They are only ever served as downloads (`Content-Disposition: attachment`, `application/octet-stream`, `nosniff`), never rendered in the app.
+- **Save to device**: `lib/save-to-device.ts` uses the share sheet (`navigator.share({files})`) on iPhone ("Save to Files" / "Save Image"), or a normal download elsewhere. Every photo, video, song and file has a Save button; notes with more than one attachment also get "Save all".
+- **Uploads keep full quality**: photos and videos are uploaded byte for byte (the server makes the 240/1080 px thumbnails the feed shows). Only a video over the 500 MB upload limit is shrunk on the phone (`COMPRESS_OVER` in `lib/utils/video.ts`). HEIC is still converted to JPEG for display, with the original HEIC kept on disk next to it. Profile photos are still shrunk.
+- Helpers in `frontend/lib/media.ts` have tests: `cd frontend && npm run test:media`.
+- Rollback images: `think_tank-flask:pre-music-20261204` and `think_tank-nextjs:pre-music-20261204`. Database backup: `notes.db.bak-20261204-pre-music`.
 
 ## Offline capture (outbox)
 

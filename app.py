@@ -5,6 +5,7 @@ import os
 import random
 import secrets
 import re
+import tempfile
 import threading
 import time
 import bcrypt as _bcrypt
@@ -12,6 +13,8 @@ from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from create_users import DEFAULT_CATEGORIES
+import shared_state
+from locks import file_lock
 
 # --- Timezone Setup ---
 VANCOUVER_TZ = ZoneInfo("America/Vancouver")
@@ -108,8 +111,15 @@ def _ensure_tags_schema(cursor):
     )
 
 
+# The container points this into a mounted directory, so SQLite's -wal and -shm
+# files sit on the host beside the database. Mounting the .db file alone left
+# them inside the container.
+DB_PATH = os.environ.get('DB_PATH', 'notes.db')
+
+
 def init_db():
-    conn = sqlite3.connect('notes.db')
+    conn = sqlite3.connect(DB_PATH)
+    shared_state.ensure_schema(conn)
     cursor = conn.cursor()
 
     # Existing tables
@@ -268,6 +278,10 @@ def init_db():
         cursor.execute("ALTER TABLE ideas ADD COLUMN parent_id INTEGER")
     if "prompt" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN prompt TEXT")
+    # A reply written in an idea's thread lives inside that idea: it has a
+    # parent_id like any reply, and is also left out of the main feed.
+    if "in_thread" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN in_thread INTEGER NOT NULL DEFAULT 0")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_ideas_parent ON ideas(parent_id) "
         "WHERE parent_id IS NOT NULL"
@@ -335,6 +349,7 @@ def init_db():
         cursor.execute("ALTER TABLE users ADD COLUMN avatar_filename TEXT")
 
     # Enable WAL mode for better concurrent read performance (persists in the DB file)
+    conn.commit()  # the journal mode can't change inside a transaction (new databases)
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA wal_autocheckpoint=1000")
 
@@ -376,13 +391,11 @@ def init_db():
 init_db()
 app = Flask(__name__)
 
-# In-memory cache: username → user_id (populated on first request per username)
-_user_id_cache: dict = {}
 
 
 def get_conn():
     """Return a SQLite connection with performance-optimised settings."""
-    conn = sqlite3.connect('notes.db')
+    conn = sqlite3.connect(DB_PATH, timeout=15)  # several workers: wait for a writer
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA cache_size=-16000")   # 16MB page cache per connection
@@ -396,17 +409,12 @@ def get_user_id():
     username = request.headers.get('X-Think-Tank-User', '').strip().lower()
     if not username:
         return None
-    if username in _user_id_cache:
-        return _user_id_cache[username]
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute('SELECT id FROM users WHERE username = ?', (username,))
     row = cursor.fetchone()
     conn.close()
-    user_id = row[0] if row else None
-    if user_id:
-        _user_id_cache[username] = user_id
-    return user_id
+    return row[0] if row else None
 
 
 # --- Internal key gate ---
@@ -459,30 +467,14 @@ def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
 
 # --- Auth ---
 
-# Failed logins per username inside a sliding window. In-memory is enough:
-# gunicorn runs a single worker, and a restart clearing it is harmless.
-LOGIN_MAX_FAILURES = 8
-LOGIN_WINDOW_SECONDS = 600
-_login_failures: dict = {}
-_login_lock = threading.Lock()
-
-
-def _login_blocked(username: str) -> bool:
-    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
-    with _login_lock:
-        recent = [t for t in _login_failures.get(username, []) if t > cutoff]
-        if recent:
-            _login_failures[username] = recent
-        else:
-            _login_failures.pop(username, None)
-        return len(recent) >= LOGIN_MAX_FAILURES
-
-
-def _record_login_failure(username: str) -> None:
-    with _login_lock:
-        if len(_login_failures) > 10000:  # bound memory under a username spray
-            _login_failures.clear()
-        _login_failures.setdefault(username, []).append(time.monotonic())
+# Failed logins and guest counters live in the database (shared_state.py), so
+# every gunicorn worker sees the same numbers.
+def _shared(fn, *args):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        return fn(conn, *args)
+    finally:
+        conn.close()
 
 
 @app.route('/auth/login', methods=['POST'])
@@ -494,7 +486,7 @@ def login():
     if not username or not password:
         return jsonify({'error': 'Missing username or password'}), 400
 
-    if _login_blocked(username):
+    if _shared(shared_state.login_blocked, username, time.time()):
         return jsonify({'error': 'Too many attempts. Try again in a few minutes.'}), 429
 
     conn = get_conn()
@@ -504,16 +496,15 @@ def login():
     conn.close()
 
     if not row:
-        _record_login_failure(username)
+        _shared(shared_state.record_login_failure, username, time.time())
         return jsonify({'error': 'Invalid credentials'}), 401
 
     user_id, password_hash = row
     if not _bcrypt.checkpw(password.encode(), password_hash.encode()):
-        _record_login_failure(username)
+        _shared(shared_state.record_login_failure, username, time.time())
         return jsonify({'error': 'Invalid credentials'}), 401
 
-    with _login_lock:
-        _login_failures.pop(username, None)
+    _shared(shared_state.clear_login_failures, username)
 
     return jsonify({'username': username, 'user_id': user_id}), 200
 
@@ -531,9 +522,6 @@ GUEST_WRITES_PER_DAY = 1000
 GUESTS_PER_DAY = 10
 DEFAULT_MAX_GUESTS = 50
 _LEGACY_SHARED_PATHS = frozenset({'/add_note', '/add_todo', '/list_todos', '/complete_todo', '/delete_todo'})
-_guest_writes: dict = {}     # username -> (day, count)
-_guest_reserved: dict = {}   # username -> bytes of uploads in flight
-_guest_lock = threading.Lock()
 
 
 def _guest_sql(column: str) -> str:
@@ -588,13 +576,9 @@ def _limit_guests():
         return jsonify({'error': 'Not found'}), 404
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return None
-    today = datetime.now(VANCOUVER_TZ).date()
-    with _guest_lock:
-        day, count = _guest_writes.get(username, (today, 0))
-        count = count if day == today else 0
-        if count >= GUEST_WRITES_PER_DAY:
-            return jsonify({'error': 'Daily limit reached. Try again tomorrow.'}), 429
-        _guest_writes[username] = (today, count + 1)
+    today = datetime.now(VANCOUVER_TZ).date().isoformat()
+    if not _shared(shared_state.count_guest_write, username, today, GUEST_WRITES_PER_DAY):
+        return jsonify({'error': 'Daily limit reached. Try again tomorrow.'}), 429
     length = request.content_length
     if length is None and request.headers.get('Transfer-Encoding'):
         return jsonify({'error': 'Content-Length required'}), 411
@@ -603,12 +587,11 @@ def _limit_guests():
     if length > limit:
         return jsonify({'error': 'Too large'}), 413
     if request.path == '/upload':
-        with _guest_lock:
-            held = _guest_reserved.get(username, 0)
-            if _disk_used(username) + held + length > GUEST_STORAGE_BYTES:
-                return jsonify({'error': 'Storage limit reached'}), 413
-            _guest_reserved[username] = held + length
-        g.reserved = (username, length)
+        held = _shared(shared_state.reserve, username, length, _disk_used(username),
+                       GUEST_STORAGE_BYTES, time.time())
+        if held is None:
+            return jsonify({'error': 'Storage limit reached'}), 413
+        g.reserved = held
     return None
 
 
@@ -616,8 +599,7 @@ def _limit_guests():
 def _release_guest_upload(_exc):
     reserved = g.pop('reserved', None)
     if reserved:
-        with _guest_lock:
-            _guest_reserved[reserved[0]] -= reserved[1]
+        _shared(shared_state.release, reserved)
 
 
 # --- Google sign-in ---
@@ -652,7 +634,6 @@ def _free_username(cursor, email: str) -> str:
     return name
 
 
-_google_lock = threading.Lock()
 
 
 @app.before_request
@@ -668,7 +649,7 @@ def google_login():
     if identity is None:
         return jsonify({'error': 'Google did not verify this email'}), 403
     sub, email = identity
-    with _google_lock:
+    with file_lock("google"):
         conn = get_conn()
         try:
             cursor = conn.cursor()
@@ -726,7 +707,6 @@ def _drop_empty_guest(conn, guest_id: int, claimant_id: int) -> bool:
     conn.execute('DELETE FROM google_accounts WHERE user_id = ?', (guest_id,))
     conn.execute('DELETE FROM categories WHERE user_id = ?', (guest_id,))
     conn.execute('DELETE FROM users WHERE id = ?', (guest_id,))
-    _user_id_cache.pop(row[0], None)
     return True
 
 
@@ -739,7 +719,7 @@ def google_link():
     if identity is None:
         return jsonify({'error': 'Google did not verify this email'}), 403
     sub, email = identity
-    with _google_lock:
+    with file_lock("google"):
         conn = get_conn()
         try:
             owner = conn.execute('SELECT user_id FROM google_accounts WHERE google_sub = ?', (sub,)).fetchone()
@@ -913,6 +893,26 @@ def delete_todo():
 # --- Ideas API ---
 
 ALLOWED_MIME_PREFIXES = ('image/', 'video/', 'audio/')
+# Documents are stored as media_type 'file' and only ever served as a download
+# (see _send_upload), never shown inside the app. Decided by extension, so a
+# client can't relabel one as an image to get it rendered.
+DOCUMENT_EXTS = frozenset({
+    'pdf', 'md', 'markdown', 'txt', 'rtf', 'csv', 'tsv', 'json',
+    'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+    'pages', 'numbers', 'key', 'epub', 'zip', '7z',
+})
+# The slim Python image doesn't know these, which made m4a (every voice memo)
+# go out as application/octet-stream.
+import mimetypes as _mimetypes  # noqa: E402
+for _ext, _type in (('.m4a', 'audio/mp4'), ('.flac', 'audio/flac'), ('.wav', 'audio/wav'),
+                    ('.ogg', 'audio/ogg'), ('.aif', 'audio/aiff'), ('.aiff', 'audio/aiff')):
+    _mimetypes.add_type(_type, _ext)
+
+
+def _extension(filename: str) -> str:
+    return filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+
+
 MAX_FILE_SIZE = 500 * 1024 * 1024  # 500MB
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_FILE_SIZE
@@ -1005,6 +1005,8 @@ def list_ideas():
         # cursor is layered on top of it for the page query only.
         range_where = ['i.user_id = ?']
         range_params = [user_id]
+        if tag_id is None:
+            range_where.append('i.in_thread = 0')  # thread replies live inside their idea
         if tag_id is not None:
             # EXISTS rather than JOIN: no risk of duplicate rows, and it uses
             # idx_idea_tags_tag directly.
@@ -1067,12 +1069,16 @@ def list_ideas():
                 })
 
         tags_by_idea = _tags_for_ideas(cursor, idea_ids)
+        thread_sizes = _thread_sizes(cursor, idea_ids)
         ideas = [
-            _serialize_idea(
-                row,
-                media_by_idea.get(row['id'], []),
-                tags_by_idea.get(row['id'], []),
-            )
+            {
+                **_serialize_idea(
+                    row,
+                    media_by_idea.get(row['id'], []),
+                    tags_by_idea.get(row['id'], []),
+                ),
+                'reply_count': thread_sizes.get(row['id'], 0),
+            }
             for row in ideas_rows
         ]
 
@@ -1302,7 +1308,7 @@ def ideas_day_counts():
     cursor.execute('''
         SELECT substr(timestamp, 1, 10) AS day, COUNT(*) AS n
         FROM ideas
-        WHERE user_id = ?
+        WHERE user_id = ? AND in_thread = 0
         GROUP BY day
     ''', (user_id,))
     counts = {row[0]: row[1] for row in cursor.fetchall()}
@@ -1390,7 +1396,7 @@ def random_idea():
         cursor.execute(
             """
             SELECT COUNT(*) FROM ideas
-            WHERE user_id = ? AND timestamp < datetime('now', ?)
+            WHERE user_id = ? AND timestamp < datetime('now', ?) AND in_thread = 0
             """,
             (user_id, f'-{exclude_hours} hours'),
         )
@@ -1410,6 +1416,7 @@ def random_idea():
             LEFT JOIN shared_feed sf ON sf.idea_id = i.id
             WHERE i.user_id = ?
               AND i.timestamp < datetime('now', ?)
+              AND i.in_thread = 0
             ORDER BY i.timestamp
             LIMIT 1 OFFSET ?
             """,
@@ -1468,6 +1475,7 @@ def on_this_day():
             WHERE i.user_id = ?
               AND strftime('%m-%d', i.timestamp) = strftime('%m-%d', 'now', 'localtime')
               AND date(i.timestamp) != date('now', 'localtime')
+              AND i.in_thread = 0
             ORDER BY i.timestamp DESC
             LIMIT 20
             """,
@@ -1497,6 +1505,7 @@ def on_this_day():
                 LEFT JOIN shared_feed sf ON sf.idea_id = i.id
                 WHERE i.user_id = ?
                   AND date(i.timestamp, 'localtime') < date('now', 'localtime', '-6 days')
+                  AND i.in_thread = 0
             )
             SELECT * FROM ranked
             WHERE rn = 1 AND weeks_ago BETWEEN 1 AND 52
@@ -1709,9 +1718,30 @@ def _reply_counts(cursor, ids):
     return {r[0]: r[1] for r in cursor.fetchall()}
 
 
+def _thread_sizes(cursor, ids):
+    """Replies at any depth under each of `ids`. Ids with none are absent."""
+    if not ids:
+        return {}
+    ph = ','.join('?' * len(ids))
+    cursor.execute(
+        f"""
+        WITH RECURSIVE t(root, id) AS (
+            SELECT parent_id, id FROM ideas WHERE parent_id IN ({ph})
+            UNION
+            SELECT t.root, i.id FROM ideas i JOIN t ON i.parent_id = t.id
+            WHERE i.parent_id IS NOT NULL
+        )
+        SELECT root, COUNT(*) FROM t GROUP BY root
+        """,
+        list(ids),
+    )
+    return {r[0]: r[1] for r in cursor.fetchall()}
+
+
 @app.route('/ideas/<int:idea_id>/thread', methods=['GET'])
 def idea_thread(idea_id):
-    """The note this one replied to (if any) and every reply written to it."""
+    """The note this one replied to (if any) and every reply under it, at any
+    depth, oldest first. The client builds the tree from each parent_id."""
     user_id = get_user_id()
     if user_id is None:
         return jsonify({'error': 'Unauthorized'}), 401
@@ -1724,8 +1754,17 @@ def idea_thread(idea_id):
         conn.close()
         return jsonify({'error': 'Not found'}), 404
     cursor.execute(
-        'SELECT id FROM ideas WHERE parent_id = ? AND user_id = ? ORDER BY timestamp',
-        (idea_id, user_id),
+        """
+        WITH RECURSIVE t(id) AS (
+            SELECT id FROM ideas WHERE parent_id = ? AND user_id = ?
+            UNION
+            SELECT i.id FROM ideas i JOIN t ON i.parent_id = t.id
+            WHERE i.parent_id IS NOT NULL AND i.user_id = ?
+        )
+        SELECT i.id FROM ideas i JOIN t ON t.id = i.id
+        WHERE i.id != ? ORDER BY i.timestamp, i.id
+        """,
+        (idea_id, user_id, user_id, idea_id),
     )
     reply_ids = [r[0] for r in cursor.fetchall()]
     want = reply_ids + ([row['parent_id']] if row['parent_id'] else [])
@@ -1787,7 +1826,7 @@ def ideas_rewind():
     cursor.execute(
         """
         SELECT id, substr(timestamp, 1, 10) AS day FROM ideas
-        WHERE user_id = ? AND timestamp < ?
+        WHERE user_id = ? AND timestamp < ? AND in_thread = 0
           AND (TRIM(COALESCE(content, '')) != '' OR has_media = 1)
         """,
         (user_id, cutoff),
@@ -1908,9 +1947,9 @@ def stats_overview():
         ts = r['timestamp']
         day = ts[:10]
         try:
-            dt = datetime.strptime(ts[:19], '%Y-%m-%d %H:%M:%S')
+            dt = datetime.fromisoformat(ts[:19])  # several times faster than strptime
         except ValueError:
-            dt = datetime.strptime(day, '%Y-%m-%d')
+            dt = datetime.fromisoformat(day)
         w = _word_count(r['content'])
         total_words += w
         cell = days.setdefault(day, [0, 0])
@@ -1926,7 +1965,7 @@ def stats_overview():
         prompts += 1 if r['prompt'] else 0
         stamps.append(dt)
 
-    active = sorted(datetime.strptime(d, '%Y-%m-%d').date() for d in days)
+    active = sorted(date.fromisoformat(d) for d in days)
     active_set = set(active)
 
     # Daily streak: counts back from today, or from yesterday if today is empty.
@@ -2438,6 +2477,8 @@ def create_idea():
             conn.close()
             return jsonify({'error': 'Unknown category.'}), 400
 
+        in_thread = 1 if parent_id is not None and data.get('thread') is True else 0
+
         def _already_saved():
             cursor.execute(
                 'SELECT id, latitude, longitude, location_name FROM ideas '
@@ -2459,9 +2500,9 @@ def create_idea():
         vancouver_time = _capture_timestamp(data.get('captured_at') if client_id else None)
         try:
             cursor.execute(
-                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id, parent_id, prompt) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id, parent_id, prompt)
+                'INSERT INTO ideas (content, timestamp, category_id, user_id, latitude, longitude, client_id, parent_id, prompt, in_thread) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (content, vancouver_time, category_id, user_id, latitude, longitude, client_id, parent_id, prompt, in_thread)
             )
         except sqlite3.IntegrityError:
             # Two copies of the same capture raced; the unique index let one in.
@@ -2734,6 +2775,38 @@ def delete_mood(mood_id):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/ideas/<int:idea_id>/location', methods=['PUT'])
+def fill_idea_location(idea_id):
+    """Location for a note that was saved before the phone had a GPS fix. Only
+    ever fills a blank: where something was written is never overwritten."""
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    try:
+        lat, lng = float(data['latitude']), float(data['longitude'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Invalid location.'}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+        return jsonify({'error': 'Invalid location.'}), 400
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute('SELECT 1 FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
+    if cursor.fetchone() is None:
+        conn.close()
+        return jsonify({'error': 'Idea not found.'}), 404
+    cursor.execute(
+        'UPDATE ideas SET latitude = ?, longitude = ? WHERE id = ? AND latitude IS NULL',
+        (lat, lng, idea_id),
+    )
+    filled = cursor.rowcount == 1
+    conn.commit()
+    conn.close()
+    if filled:
+        threading.Thread(target=_enrich_location_async, args=(idea_id, lat, lng), daemon=True).start()
+    return jsonify({'filled': filled}), 200
+
+
 @app.route('/ideas/<int:idea_id>', methods=['GET'])
 def get_idea(idea_id):
     user_id = get_user_id()
@@ -2831,10 +2904,20 @@ def delete_idea(idea_id):
         conn = get_conn()
         cursor = conn.cursor()
 
-        cursor.execute('SELECT id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
-        if not cursor.fetchone():
+        cursor.execute('SELECT parent_id FROM ideas WHERE id = ? AND user_id = ?', (idea_id, user_id))
+        doomed = cursor.fetchone()
+        if not doomed:
             conn.close()
             return jsonify({'error': 'Idea not found.'}), 404
+
+        # Replies are never lost with it: they move up to its parent, or become
+        # ordinary ideas in the feed if it had none.
+        grandparent = doomed[0]
+        cursor.execute(
+            'UPDATE ideas SET parent_id = ?, in_thread = CASE WHEN ? IS NULL THEN 0 ELSE in_thread END '
+            'WHERE parent_id = ? AND user_id = ?',
+            (grandparent, grandparent, idea_id, user_id),
+        )
 
         cursor.execute('SELECT filename FROM idea_media WHERE idea_id = ?', (idea_id,))
         media_files = [row[0] for row in cursor.fetchall()]
@@ -2924,15 +3007,15 @@ def upload_file():
     if not file.filename:
         return jsonify({'error': 'Empty filename.'}), 400
 
-    import mimetypes
     content_type = file.content_type or ''
     if not content_type or content_type == 'application/octet-stream':
-        guessed, _ = mimetypes.guess_type(file.filename)
+        guessed, _ = _mimetypes.guess_type(file.filename)
         content_type = guessed or ''
     if is_heic(file.filename, content_type):
         content_type = 'image/heic'  # mimetypes doesn't know .heic on every Python
+    is_document = _extension(file.filename) in DOCUMENT_EXTS
 
-    if not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
+    if not is_document and not any(content_type.startswith(p) for p in ALLOWED_MIME_PREFIXES):
         return jsonify({'error': f'File type not allowed: {content_type or "unknown"}'}), 400
 
     user_id = get_user_id()
@@ -2973,7 +3056,9 @@ def upload_file():
 
         file_size = os.path.getsize(filepath)
 
-        if file.filename == 'sketch.png':
+        if is_document:
+            media_type = 'file'
+        elif file.filename == 'sketch.png':
             media_type = 'sketch'
         elif content_type.startswith('image/'):
             media_type = 'image'
@@ -3058,11 +3143,27 @@ def _harden_upload_responses(response):
     return response
 
 
+def _send_upload(filename):
+    """Serve an upload. Documents always download (octet-stream, attachment,
+    original name); media is served as itself, with Range support for seeking."""
+    conn = get_conn()
+    row = conn.execute(
+        'SELECT media_type, original_name FROM idea_media WHERE filename = ? LIMIT 1', (filename,)
+    ).fetchone()
+    conn.close()
+    if row and row[0] == 'file':
+        return send_from_directory(
+            'uploads', filename, as_attachment=True, mimetype='application/octet-stream',
+            download_name=row[1] or os.path.basename(filename),
+        )
+    return send_from_directory('uploads', filename)
+
+
 @app.route('/uploads/<path:filename>')
 def serve_upload(filename):
     if not _can_view_upload(filename):
         return jsonify({'error': 'Not found'}), 404
-    return send_from_directory('uploads', filename)
+    return _send_upload(filename)
 
 
 # --- Thumbnails ---
@@ -3105,9 +3206,16 @@ def _make_thumb(filename, width):
                 if im.width > width:
                     im.thumbnail((width, width * 4), Image.LANCZOS)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
-                tmp = dest + '.tmp'
-                im.save(tmp, 'WEBP', quality=78, method=4)
-                os.replace(tmp, dest)  # atomic: readers never see a half-written file
+                # A name of its own: other workers may be making the same thumbnail.
+                handle, tmp = tempfile.mkstemp(suffix='.tmp', dir=os.path.dirname(dest))
+                os.close(handle)
+                try:
+                    im.save(tmp, 'WEBP', quality=78, method=4)
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, dest)  # atomic: readers never see a half-written file
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
             return dest
         except Exception:
             return None
@@ -3128,7 +3236,7 @@ def serve_thumb(width, filename):
         return jsonify({'error': 'Not found'}), 404
     path = _make_thumb(filename, width)
     if not path:
-        return send_from_directory('uploads', filename)
+        return _send_upload(filename)
     return send_from_directory(
         os.path.dirname(path), os.path.basename(path), mimetype='image/webp', max_age=31536000,
     )
@@ -3878,6 +3986,11 @@ def set_idea_tags(idea_id):
         return jsonify({'tags': tags}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+# YouTube Music downloads (music.py). Imported last: it reads helpers above.
+from music import bp as _music_bp  # noqa: E402
+app.register_blueprint(_music_bp)
 
 
 if __name__ == '__main__':

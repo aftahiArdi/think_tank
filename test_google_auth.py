@@ -18,7 +18,6 @@ def cl(tmp_path, monkeypatch):
     conn.execute("INSERT INTO users (id, username, password_hash, created_at) VALUES (1,'me','x','now'), (2,'other','x','now')")
     conn.commit()
     conn.close()
-    monkeypatch.setattr(flask_app, "_user_id_cache", {})
     monkeypatch.setenv("GOOGLE_ALLOWED_EMAILS", "Friend@gmail.com, second.person@gmail.com")
     with flask_app.app.test_client() as c:
         yield c

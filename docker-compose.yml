@@ -4,17 +4,22 @@ services:
       context: .
       dockerfile: Dockerfile.api
     container_name: think_tank_api
-    command: gunicorn -b 0.0.0.0:6000 -w 1 --threads 8 --timeout 300 --preload app:app
+    command: gunicorn -b 0.0.0.0:6000 -w 4 --threads 4 --timeout 300 --preload app:app
     ports:
       - "6000:6000"
     volumes:
-      - /home/ardi/Projects/think_tank/notes.db:/app/notes.db
+      # a directory, not the .db file: SQLite's -wal/-shm files must be shared too
+      - /home/ardi/Projects/think_tank/data:/app/data
       - /home/ardi/Projects/think_tank/uploads:/app/uploads
     environment:
+      - DB_PATH=/app/data/notes.db
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}
       - GOOGLE_ALLOWED_EMAILS=${GOOGLE_ALLOWED_EMAILS:-}
       - GOOGLE_SIGNUP=${GOOGLE_SIGNUP:-}
       - GOOGLE_MAX_GUESTS=${GOOGLE_MAX_GUESTS:-50}
+      # Accounts that may download songs from YouTube Music / Spotify links
+      # (music.py). Members only, never open-signup guests. Override in .env.
+      - MUSIC_USERS=${MUSIC_USERS:-aardi,alexag,aaronr,diva}
     restart: always
 
   nextjs:

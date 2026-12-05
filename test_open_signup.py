@@ -13,8 +13,6 @@ from test_google_auth import SERVER, cl as base_cl, ident, who  # noqa: F401
 @pytest.fixture
 def cl(base_cl, monkeypatch):  # noqa: F811
     monkeypatch.setenv("GOOGLE_SIGNUP", "open")
-    monkeypatch.setattr(flask_app, "_guest_writes", {})
-    monkeypatch.setattr(flask_app, "_guest_reserved", {})
     sql("INSERT INTO ideas (id, content, timestamp, user_id) VALUES (10, 'member secret', '2026-01-01 10:00:00', 1)")
     sql("INSERT INTO shared_feed (idea_id, user_id, shared_at) VALUES (10, 1, '2026-01-01 10:00:00')")
     sql("INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) VALUES (10, 'me/10_a.jpg', 'a.jpg', 'image', 3, 'now')")

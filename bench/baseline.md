@@ -41,3 +41,19 @@ c= 10    119 req/s p50=   41.9 p95=  357.1 p99=  713.2ms errors=0
 c= 25    120 req/s p50=  152.5 p95=  542.7 p99=  841.6ms errors=0
 c= 50    120 req/s p50=  330.3 p95=  750.1 p99= 1026.0ms errors=0
 ```
+
+## After tasks 3-5: -w 4 --threads 4 (working-tree code mounted over the live image), two runs
+```
+c=  1     75 req/s p50=    9.7 p95=   35.2 p99=   49.9ms errors=0
+c=  5    313 req/s p50=    9.5 p95=   42.6 p99=   70.6ms errors=0
+c= 10    377 req/s p50=   18.1 p95=   68.4 p99=  112.6ms errors=0
+c= 25    418 req/s p50=   49.4 p95=  131.5 p99=  181.1ms errors=0
+c= 50    408 req/s p50=   91.9 p95=  372.0 p99=  419.8ms errors=0
+
+c=  1     85 req/s p50=    8.3 p95=   29.5 p99=   50.2ms errors=0
+c=  5    317 req/s p50=   10.0 p95=   42.8 p99=   70.5ms errors=0
+c= 10    391 req/s p50=   17.7 p95=   70.8 p99=  119.8ms errors=0
+c= 25    415 req/s p50=   45.5 p95=  142.6 p99=  189.9ms errors=0
+c= 50    419 req/s p50=   94.2 p95=  255.5 p99=  297.4ms errors=0
+```
+`/stats/overview` single request: 62.0 ms before, 27.9 ms after (container); 51.9 → 20.9 ms on the host, identical JSON.
