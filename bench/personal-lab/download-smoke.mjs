@@ -88,9 +88,20 @@ try {
   await page.getByText("Synthetic playlist", { exact: true }).waitFor();
   await page.getByText("First playlist track", { exact: true }).waitFor();
   await page.getByText("Second playlist track", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Download MP3", exact: true }).first().click();
-  await page.getByText("Synthetic lab song", { exact: true }).first().waitFor();
-  console.log("PASS: the YouTube Music playlist reveals its tracks and downloads a selected track.");
+  await page.waitForFunction(() => [...document.images].some(img => img.src.includes("playlist-artwork") && img.naturalWidth > 0));
+  await page.getByRole("button", { name: "Download all MP3", exact: true }).click();
+  await page.getByRole("progressbar", { name: "Playlist download progress" }).waitFor();
+  const playlistZip = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save all", exact: true }).click();
+  assert.match((await playlistZip).suggestedFilename(), /\.zip$/);
+  await page.goto(origin + "/");
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("tab", { name: "YouTube", exact: true }).click();
+  await page.getByRole("link", { name: "Open Synthetic playlist", exact: true }).click();
+  await page.getByRole("heading", { name: "Synthetic playlist" }).waitFor();
+  await page.getByRole("button", { name: "Play saved tracks" }).click();
+  await page.getByRole("button", { name: "Open player" }).waitFor();
+  console.log("PASS: playlist covers, Download all progress, Save all ZIP and Library playback.");
 
   const legacy = await context.request.post(origin + "/api/flask/ideas", {
     data: { content: "https://youtu.be/dQw4w9WgXcQ" },

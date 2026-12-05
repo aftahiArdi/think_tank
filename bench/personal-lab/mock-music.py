@@ -1,9 +1,11 @@
 import os
+import io
 import subprocess
 import time
 import app
 import music
 import music_playlists
+from PIL import Image
 
 
 def fake_download(key, folder, progress, output_format):
@@ -23,9 +25,12 @@ def fake_download(key, folder, progress, output_format):
 
 music._fetch = fake_download
 music._fetch_cover = lambda *args: (None, None)
+_fixture = io.BytesIO()
+Image.new("RGB", (320, 320), "navy").save(_fixture, "JPEG")
+music._download_image = lambda url: _fixture.getvalue()
 music_playlists._youtube = lambda ident: (
-    "Synthetic playlist",
+    {"title": "Synthetic playlist", "thumbnail": "https://i.ytimg.com/fixture.jpg"},
     [{"id": "dQw4w9WgXcQ", "title": "First playlist track"}, {"id": "AAAAAAAAAAA", "title": "Second playlist track"}],
-    False,
+    2, False,
 )
 application = app.app

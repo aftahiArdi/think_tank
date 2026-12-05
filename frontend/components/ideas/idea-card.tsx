@@ -15,7 +15,8 @@ import { formatTime } from "@/lib/utils/dates";
 import { haptics } from "@/lib/haptics";
 import { thumbUrl, preloadImage } from "@/lib/utils/thumb";
 import { FileCard, SongRow, noteTracks } from "@/components/music/attachments";
-import { isVoiceMemo } from "@/lib/media";
+import { isVoiceMemo, musicPlaylistKey } from "@/lib/media";
+import { PlaylistPreview } from "@/components/music/playlist-preview";
 
 /** Songs on a card play straight from the feed, without opening the note. */
 function CardSongs({ idea }: { idea: Idea }) {
@@ -132,6 +133,7 @@ export const IdeaCard = memo(function IdeaCard({
   onStar,
   highlight = EMPTY_HIGHLIGHT,
 }: IdeaCardProps) {
+  const playlist = useMemo(() => musicPlaylistKey(idea.content), [idea.content]);
   const linkedContent = useMemo(
     () => linkify(idea.content, highlight),
     [idea.content, highlight]
@@ -173,7 +175,8 @@ export const IdeaCard = memo(function IdeaCard({
 
       {/* Link preview — YouTube gets its own component, everything else uses microlink */}
       {idea.content && (
-        extractYouTubeVideoId(idea.content)
+        playlist ? <PlaylistPreview ideaId={idea.id} playlistKey={playlist} />
+          : extractYouTubeVideoId(idea.content)
           ? <YouTubePreview content={idea.content} stopPropagation />
           : <LinkPreview content={idea.content} stopPropagation />
       )}

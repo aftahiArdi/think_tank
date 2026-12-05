@@ -130,17 +130,29 @@ export function musicKeys(text: string): string[] {
   return out;
 }
 
-export function hasMusicPlaylist(text: string): boolean {
+export function musicPlaylistKey(text: string): string | null {
   for (const candidate of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
     try {
       const url = new URL(candidate[0].replace(/[.,;:!?)]*$/, ""));
       if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(url.hostname)) {
-        if (/^\/playlist\/?$/.test(url.pathname) && /^[a-zA-Z0-9_-]{10,120}$/.test(url.searchParams.get("list") ?? "")) return true;
+        const id = url.searchParams.get("list") ?? "";
+        if (/^\/playlist\/?$/.test(url.pathname) && /^[a-zA-Z0-9_-]{10,120}$/.test(id)) return `yt:${id}`;
       }
-      if (url.hostname === "open.spotify.com" && /^\/(?:intl-[a-z-]+\/)?playlist\/[a-zA-Z0-9]{22}\/?$/.test(url.pathname)) return true;
+      if (url.hostname === "open.spotify.com") {
+        const match = url.pathname.match(/^\/(?:intl-[a-z-]+\/)?(playlist|album)\/([a-zA-Z0-9]{22})\/?$/);
+        if (match) return `${match[1] === "album" ? "sp-album" : "sp"}:${match[2]}`;
+      }
     } catch { /* Ignore malformed URLs within note text. */ }
   }
-  return false;
+  return null;
+}
+
+export function hasMusicPlaylist(text: string): boolean {
+  return musicPlaylistKey(text) !== null;
+}
+
+export function musicPlaylistPage(ideaId: number, key: string): string {
+  return `/library/playlist/${ideaId}?${new URLSearchParams({ key })}`;
 }
 
 /** Where the server keeps a downloaded song's cover. Same access rule as the

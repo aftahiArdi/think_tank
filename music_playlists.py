@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from links import extract_links
 
 YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'}
+ARTWORK_HOSTS = {'i.ytimg.com', 'i.scdn.co', 'mosaic.scdn.co', 'lh3.googleusercontent.com'}
 TRACK_LIMIT = 100
 CACHE_SECONDS = 3600
 
@@ -25,9 +26,9 @@ def playlist_keys(content):
             if re.fullmatch(r'[a-zA-Z0-9_-]{10,120}', ident):
                 keys.append(f'yt:{ident}')
         elif host == 'open.spotify.com':
-            match = re.fullmatch(r'/(?:intl-[a-z-]+/)?playlist/([a-zA-Z0-9]{22})/?', parts.path)
+            match = re.fullmatch(r'/(?:intl-[a-z-]+/)?(playlist|album)/([a-zA-Z0-9]{22})/?', parts.path)
             if match:
-                keys.append(f'sp:{match[1]}')
+                keys.append(f'{"sp" if match[1] == "playlist" else "sp-album"}:{match[2]}')
     return list(dict.fromkeys(keys))
 
 
@@ -47,7 +48,8 @@ def cached_playlist(conn, key, fresh=False):
         "AND (? = 0 OR loaded_at >= unixepoch() - ?)",
         (key, int(fresh), CACHE_SECONDS),
     ).fetchone()
-    return json.loads(row[0]) if row else None
+    data = json.loads(row[0]) if row else None
+    return None if fresh and data is not None and 'entry_count' not in data else data
 
 
 def store_playlist(conn, key, payload):
@@ -59,12 +61,50 @@ def store_playlist(conn, key, payload):
     conn.commit()
 
 
-def describe_playlist(conn, key):
-    source = key.split(':', 1)[0]
+def artwork_url(idea_id, key, track=None):
+    from urllib.parse import urlencode
+
+    params = {'playlist': key}
+    if track:
+        params['track'] = track
+    return f'/api/flask/ideas/{idea_id}/music/playlist-artwork?{urlencode(params)}'
+
+
+def describe_playlist(conn, key, idea_id):
+    source = 'yt' if key.startswith('yt:') else 'sp'
     data = cached_playlist(conn, key, fresh=True)
     if data is None:
-        return {'key': key, 'source': source, 'entries': None, 'title': None, 'truncated': False}
-    return {'key': key, 'source': source, **data}
+        return {'key': key, 'source': source, 'entries': None, 'title': None, 'truncated': False,
+                'entry_count': None, 'artwork': None}
+    return {
+        'key': key, 'source': source, 'title': data['title'],
+        'entry_count': data['entry_count'], 'truncated': data['truncated'],
+        'artwork': artwork_url(idea_id, key) if data.get('artwork') else None,
+        'entries': [
+            {**entry, 'artwork': artwork_url(idea_id, key, entry['key'])
+             if entry.get('artwork') and entry['artwork'] != data.get('artwork') else None}
+            for entry in data['entries']
+        ],
+    }
+
+
+def safe_artwork(url):
+    try:
+        parts = urlsplit(url or '')
+        if (parts.scheme == 'https' and parts.hostname in ARTWORK_HOSTS
+                and parts.port in (None, 443) and not parts.username and not parts.password):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def _artwork(data):
+    if not data:
+        return None
+    images = data.get('images') or data.get('thumbnails') or []
+    images = sorted(images, key=lambda item: abs((item.get('width') or 320) - 320))
+    return next((url for item in images if (url := safe_artwork(item.get('url')))), None) or safe_artwork(data.get('thumbnail'))
 
 
 def _youtube(ident):
@@ -79,29 +119,36 @@ def _youtube(ident):
     with YoutubeDL(opts) as ydl:
         playlist = ydl.extract_info(url, download=False)
         entries = list(playlist.get('entries') or [])
-    return playlist.get('title'), entries, len(entries) > TRACK_LIMIT
+    total = playlist.get('playlist_count')
+    count = max(len(entries), total) if isinstance(total, int) else len(entries)
+    return playlist, entries, count, count > TRACK_LIMIT
 
 
-def _spotify(ident, client):
-    metadata = client.playlist(ident, fields='name')
+def _spotify(ident, client, album):
+    metadata = client.album(ident) if album else client.playlist(ident, fields='name,images')
     entries = []
     more = False
+    count = 0
     for offset in range(0, TRACK_LIMIT, 50):
-        page = client.playlist_items(ident, limit=50, offset=offset, additional_types=('track',))
-        entries.extend(item.get('item') or item.get('track') for item in page.get('items', ()) if item)
+        page = (client.album_tracks(ident, limit=50, offset=offset) if album else
+                client.playlist_items(ident, limit=50, offset=offset, additional_types=('track',)))
+        items = page.get('items', ())
+        entries.extend(items if album else (item.get('item') or item.get('track') if item else None for item in items))
+        count = page.get('total') or count + len(items)
         more = bool(page.get('next'))
         if not more:
             break
-    return metadata.get('name'), entries, more
+    return metadata, entries, count, more
 
 
 def load_playlist(key, spotify_client):
     source, ident = key.split(':', 1)
     if source == 'yt':
-        title, entries, truncated = _youtube(ident)
+        metadata, entries, count, truncated = _youtube(ident)
         id_pattern = r'[a-zA-Z0-9_-]{11}'
     else:
-        title, entries, truncated = _spotify(ident, spotify_client())
+        metadata, entries, count, truncated = _spotify(ident, spotify_client(), source == 'sp-album')
+        source = 'sp'
         id_pattern = r'[a-zA-Z0-9]{22}'
     tracks = {}
     for entry in entries[:TRACK_LIMIT]:
@@ -112,6 +159,11 @@ def load_playlist(key, spotify_client):
         track_id = entry.get('id') or ''
         name = entry.get('title') or entry.get('name')
         if name and re.fullmatch(id_pattern, track_id):
-            tracks[f'{source}:{track_id}'] = str(name)[:250]
-    return {'title': str(title or 'Playlist')[:250], 'truncated': truncated,
-            'entries': [{'key': key, 'title': name} for key, name in tracks.items()]}
+            track_art = _artwork(entry.get('album')) or _artwork(entry)
+            if source == 'yt' and not track_art:
+                track_art = f'https://i.ytimg.com/vi/{track_id}/hqdefault.jpg'
+            tracks[f'{source}:{track_id}'] = {'title': str(name)[:250], 'artwork': track_art}
+    artwork = _artwork(metadata) or next((item['artwork'] for item in tracks.values() if item['artwork']), None)
+    return {'title': str(metadata.get('title') or metadata.get('name') or 'Playlist')[:250],
+            'truncated': truncated, 'entry_count': max(count, len(entries)), 'artwork': artwork,
+            'entries': [{'key': key, **item} for key, item in tracks.items()]}

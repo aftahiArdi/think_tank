@@ -4,6 +4,7 @@ import os
 import sqlite3
 import threading
 import time
+import zipfile
 
 import pytest
 
@@ -110,11 +111,11 @@ def test_playlist_must_be_in_note_and_only_listed_tracks_can_download(cl, monkey
 
     def load(ident):
         calls.append(ident)
-        return "Synthetic YouTube album", [
+        return {"title": "Synthetic YouTube album"}, [
             {"id": VID, "title": "First track"},
             {"id": VID, "title": "First track"},
             {"id": "aaaaaaaaaaa", "title": "Unavailable", "availability": "private"},
-        ], False
+        ], 3, False
 
     monkeypatch.setattr(music_playlists, "_youtube", load)
     monkeypatch.setattr(music, "_fetch", fake_fetch)
@@ -128,7 +129,9 @@ def test_playlist_must_be_in_note_and_only_listed_tracks_can_download(cl, monkey
     for _ in range(2):
         result = cl.post(playlist_url, json={"key": playlist_key}, headers=ME)
         assert result.status_code == 200
-        assert result.get_json()["entries"] == [{"key": KEY, "title": "First track"}]
+        entry = result.get_json()["entries"][0]
+        assert (entry["key"], entry["title"]) == (KEY, "First track")
+        assert result.get_json()["artwork"].startswith("/api/flask/")
     assert calls == [PLAYLIST_ID]
     assert cl.post(music_url, json={"key": "yt:aaaaaaaaaaa"}, headers=ME).status_code == 400
     assert cl.post(music_url, json={"key": KEY}, headers=ME).status_code == 202
@@ -151,6 +154,69 @@ def test_spotify_playlist_handles_current_and_legacy_item_fields():
     result = music_playlists.load_playlist(f"sp:{SP}", Spotify)
     assert result["title"] == "Synthetic Spotify playlist"
     assert [entry["key"] for entry in result["entries"]] == [f"sp:{SP}", "sp:" + "1" * 22]
+
+
+def seed_playlist(size, *, previous=0):
+    sql("UPDATE ideas SET content = ? WHERE id = 50", (PLAYLIST,))
+    with flask_app.get_conn() as conn:
+        music._schema(conn)
+        entries = [{"key": f"yt:{n:011}", "title": f"Track {n}"} for n in range(size)]
+        key = f"yt:{PLAYLIST_ID}"
+        music_playlists.store_playlist(conn, key, {
+            "title": "Synthetic album", "entry_count": size, "entries": entries, "truncated": False,
+        })
+        if previous:
+            conn.execute("INSERT INTO music_quota_usage VALUES (1, ?, ?)", (music._today(), previous))
+    return key
+
+
+@pytest.mark.parametrize("size,previous,expected", [(31, 0, 422), (3, 28, 429)])
+def test_playlist_refuses_entire_batch_over_size_or_daily_limit(cl, size, previous, expected):
+    key = seed_playlist(size, previous=previous)
+    response = cl.post("/ideas/50/music/playlist-download", json={"key": key}, headers=ME)
+    assert response.status_code == expected
+    assert sql("SELECT COUNT(*) FROM music_jobs") == [(0,)]
+    assert sql("SELECT COUNT(*) FROM music_playlist_batches") == [(0,)]
+
+
+def test_playlist_reserves_quota_with_progress_and_saves_one_mp3_zip(cl, monkeypatch):
+    key = seed_playlist(2, previous=28)
+    entered = threading.Event()
+    proceed = threading.Event()
+
+    def slow_fetch(track, folder, progress, fmt):
+        assert fmt == "mp3"
+        progress(0.5)
+        entered.set()
+        assert proceed.wait(4)
+        return fake_fetch(track, folder, progress, fmt)
+
+    monkeypatch.setattr(music, "_fetch", slow_fetch)
+    url = "/ideas/50/music/playlist-download"
+    try:
+        assert cl.post(url, json={"key": key}, headers=ME).status_code == 202
+        assert entered.wait(4)
+        assert cl.post(url, json={"key": key}, headers=ME).status_code == 202
+        summary = cl.get("/ideas/50/music", headers=ME).get_json()
+        assert summary["left_today"] == 0
+        progress = summary["playlists"][0]["batch"]
+        assert (progress["status"], progress["total"], progress["progress"]) == ("running", 2, 0.25)
+        assert sum(track["status"] == "queued" for track in summary["tracks"]) == 1
+        assert cl.get("/ideas/50/music/playlist-zip", query_string={"playlist": key}, headers=ME).status_code == 409
+    finally:
+        proceed.set()
+    for _ in range(200):
+        result = cl.get("/ideas/50/music", headers=ME).get_json()
+        if result["playlists"][0]["batch"]["status"] == "done":
+            break
+        time.sleep(0.02)
+    assert result["playlists"][0]["batch"]["saved"] == 2
+    assert result["left_today"] == 0
+    archive = cl.get("/ideas/50/music/playlist-zip", query_string={"playlist": key}, headers=ME)
+    assert archive.status_code == 200 and archive.mimetype == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(archive.data)) as out:
+        assert out.namelist() == ["01 - Track_0.mp3", "02 - Track_1.mp3"]
+        assert out.read(out.namelist()[0]) == b"audio-bytes"
 
 
 def test_default_download_attaches_an_mp3_to_the_note(cl, monkeypatch):

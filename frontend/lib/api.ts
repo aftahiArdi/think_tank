@@ -535,15 +535,19 @@ export interface MusicPlaylist {
   key: string;
   source: "yt" | "sp";
   title: string | null;
-  entries: { key: string; title: string }[] | null;
+  entries: { key: string; title: string; artwork: string | null }[] | null;
+  entry_count: number | null;
+  artwork: string | null;
   truncated: boolean;
+  saved_count?: number;
+  batch?: { status: "running" | "done" | "interrupted"; total: number; saved: number; failed: number; progress: number } | null;
 }
 
 export interface MusicTrack {
   key: string;
   format: MusicFormat;
   source: "yt" | "sp";
-  status: "idle" | "downloading" | "ready" | "error";
+  status: "idle" | "queued" | "downloading" | "ready" | "error";
   progress: number;
   phase?: "finding" | "transferring" | "finishing";
   error?: string;
@@ -567,6 +571,19 @@ export async function loadMusicPlaylist(ideaId: number, key: string) {
     body: JSON.stringify({ key }),
   });
   return handleResponse<MusicPlaylist>(res);
+}
+
+export async function downloadMusicPlaylist(ideaId: number, key: string) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/music/playlist-download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  return handleResponse<{ status: string }>(res);
+}
+
+export function musicPlaylistZipUrl(ideaId: number, key: string) {
+  return `${API_BASE}/ideas/${ideaId}/music/playlist-zip?${new URLSearchParams({ playlist: key })}`;
 }
 
 export async function downloadMusic(ideaId: number, key: string, format: MusicFormat) {

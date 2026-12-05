@@ -12,6 +12,7 @@ MP3 is the default. M4A can keep the original AAC stream when YouTube offers it.
 Spotify links are matched to YouTube Music with spotDL, keeping Spotify's title,
 artist and cover.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -22,9 +23,11 @@ import json
 import threading
 import time
 import uuid
+import zipfile
 from datetime import datetime, timezone
+from urllib.parse import quote
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, Response, jsonify, request, send_file
 from werkzeug.utils import safe_join
 
 from locks import file_lock
@@ -47,13 +50,14 @@ TMP_DIR = os.path.join('uploads', '.music-tmp')
 # makes the phone fetch it from Google or Spotify. Served through
 # /music/cover/<song filename> with the same access rule as the song itself.
 COVER_DIR = os.path.join('uploads', '.covers')
-_COVER_HOSTS = ('i.ytimg.com', 'i.scdn.co')
+PLAYLIST_ARTWORK_DIR = os.path.join(COVER_DIR, '.playlists')
 _COVER_MAX_BYTES = 5 * 1024 * 1024
 _FRIENDLY_ERROR = "Couldn't download this song. Try again in a bit."
 
 # A download that has said nothing for this long belongs to a worker that died
 # (restart, crash), so it may be started again.
 STALE_SECONDS = 180
+BATCH_STALE_SECONDS = 600
 _PROGRESS_STEP = 0.04  # write progress to the database at most every 4%
 MAX_BYTES = 500 * 1024 * 1024  # same as the upload limit; bigger songs are skipped
 _TOO_LARGE_ERROR = "This one's over 500 MB, so it was skipped."
@@ -61,6 +65,7 @@ DAILY_LIMIT = 30  # downloads per person per Vancouver day; failed downloads don
 FORMATS = ('mp3', 'm4a')
 DEFAULT_FORMAT = FORMATS[0]
 _LEGACY_M4A = re.compile(r'\.(?:yt-[A-Za-z0-9_-]{11}|sp-[A-Za-z0-9]{22})\.m4a$')
+_SAVED_SONG = re.compile(r'\.(yt|sp)-([A-Za-z0-9_-]+)\.(mp3|m4a)$')
 
 
 def track_keys(text: str) -> list:
@@ -230,10 +235,7 @@ def _cover_candidates(key, artwork):
 def _download_image(url):
     """Bytes of an image from one of the known cover hosts, or None."""
     import urllib.request
-    from urllib.parse import urlsplit
-
-    parts = urlsplit(url or '')
-    if parts.scheme != 'https' or parts.hostname not in _COVER_HOSTS:
+    if not music_playlists.safe_artwork(url):
         return None
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -374,7 +376,7 @@ def _schema(conn):
     # Columns added after the table first shipped. Tables made by an older
     # version get them here.
     cols = {r[1] for r in conn.execute('PRAGMA table_info(music_jobs)')}
-    for name, decl in (('user_id', 'INTEGER'), ('day', 'TEXT'), ('phase', 'TEXT'),
+    for name, decl in (('user_id', 'INTEGER'), ('day', 'TEXT'), ('phase', 'TEXT'), ('batch_id', 'INTEGER'),
                        ('palette', 'TEXT')):  # palette: JSON list of hex colours
         if name not in cols:
             try:
@@ -382,19 +384,52 @@ def _schema(conn):
             except sqlite3.OperationalError:
                 pass  # another worker added it first
     music_playlists.ensure_schema(conn)
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_music_jobs_batch ON music_jobs(batch_id)')
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS music_playlist_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            idea_id INTEGER NOT NULL,
+            playlist TEXT NOT NULL,
+            total INTEGER NOT NULL,
+            saved INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    ''')
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'music_quota_usage'").fetchone():
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS music_quota_usage (
+                    user_id INTEGER NOT NULL, day TEXT NOT NULL, completed INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, day)
+                )
+            ''')
+            conn.execute('''
+                INSERT OR IGNORE INTO music_quota_usage
+                SELECT user_id, day, COUNT(*) FROM music_jobs
+                WHERE user_id IS NOT NULL AND day IS NOT NULL AND status = 'done'
+                GROUP BY user_id, day
+            ''')
 
 
 def _now_utc():
     return datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
 
-def _set_job(idea_id, key, **fields):
+def _set_job(idea_id, key, *, batch_id=None, **fields):
     import app as A
     conn = A.get_conn()
     try:
         sets = ', '.join(f'{k} = ?' for k in fields)
-        conn.execute(f'UPDATE music_jobs SET {sets}, updated_at = ? WHERE idea_id = ? AND track = ?',
-                     (*fields.values(), _now_utc(), idea_id, key))
+        guard = " AND batch_id = ? AND status = 'downloading'" if batch_id is not None else ""
+        args = (batch_id,) if batch_id is not None else ()
+        result = conn.execute(f'UPDATE music_jobs SET {sets}, updated_at = ? WHERE idea_id = ? AND track = ?{guard}',
+                              (*fields.values(), _now_utc(), idea_id, key, *args))
+        if args and result.rowcount:
+            conn.execute('UPDATE music_playlist_batches SET updated_at = ? WHERE id = ?', (_now_utc(), batch_id))
         conn.commit()
     finally:
         conn.close()
@@ -405,10 +440,130 @@ def _today():
     return datetime.now(A.VANCOUVER_TZ).strftime('%Y-%m-%d')
 
 
-def _used_today(conn, user_id) -> int:
+def _used_today(conn, user_id, day=None) -> int:
+    day = day or _today()
     return conn.execute(
-        "SELECT COUNT(*) FROM music_jobs WHERE user_id = ? AND day = ? AND status != 'error'",
-        (user_id, _today())).fetchone()[0]
+        "SELECT COALESCE((SELECT completed FROM music_quota_usage WHERE user_id = ? AND day = ?), 0)"
+        " + (SELECT COUNT(*) FROM music_jobs WHERE user_id = ? AND day = ? AND status IN ('queued', 'downloading'))",
+        (user_id, day, user_id, day)).fetchone()[0]
+
+
+def _retire_batches(conn, user_id):
+    expired = (user_id, f'-{BATCH_STALE_SECONDS} seconds')
+    conn.execute(
+        "UPDATE music_jobs SET status = 'error', error = 'Playlist download interrupted. Try again.' "
+        "WHERE status IN ('queued', 'downloading') AND batch_id IN ("
+        "SELECT id FROM music_playlist_batches WHERE user_id = ? AND status = 'running' "
+        "AND updated_at < datetime('now', ?))", expired,
+    )
+    conn.execute(
+        "UPDATE music_playlist_batches SET status = 'interrupted', "
+        "saved = (SELECT COUNT(*) FROM music_jobs WHERE batch_id = music_playlist_batches.id AND status = 'done'), "
+        "failed = (SELECT COUNT(*) FROM music_jobs WHERE batch_id = music_playlist_batches.id AND status = 'error') "
+        "WHERE user_id = ? AND status = 'running' "
+        "AND updated_at < datetime('now', ?)", expired,
+    )
+
+
+def _busy(conn, idea_id, key):
+    return conn.execute(
+        "SELECT 1 FROM music_jobs WHERE idea_id = ? AND track IN (?, ?) AND "
+        "(batch_id IN (SELECT id FROM music_playlist_batches WHERE status = 'running') OR "
+        "(status = 'downloading' AND updated_at >= datetime('now', ?)))",
+        (idea_id, *(_job_track(key, fmt) for fmt in FORMATS), f'-{STALE_SECONDS} seconds'),
+    ).fetchone() is not None
+
+
+def _reserve_track(conn, idea_id, key, user_id, output_format, batch_id=None, day=None):
+    conn.execute('''
+        INSERT INTO music_jobs (idea_id, track, status, phase, progress, error, user_id, day, updated_at, batch_id)
+        VALUES (?, ?, ?, 'finding', 0, NULL, ?, ?, ?, ?)
+        ON CONFLICT (idea_id, track) DO UPDATE
+        SET status = excluded.status, phase = 'finding', progress = 0, error = NULL, user_id = excluded.user_id,
+            day = excluded.day, updated_at = excluded.updated_at, batch_id = excluded.batch_id
+    ''', (idea_id, _job_track(key, output_format), 'queued' if batch_id is not None else 'downloading',
+          user_id, day or _today(), _now_utc(), batch_id))
+
+
+def _batch_details(conn, idea_id, playlist):
+    batch = conn.execute(
+        "SELECT id, total, status, saved, failed FROM music_playlist_batches "
+        "WHERE idea_id = ? AND playlist = ? ORDER BY id DESC LIMIT 1", (idea_id, playlist),
+    ).fetchone()
+    if batch is None:
+        return None
+    batch_id, total, status, saved, failed = batch
+    progress = 0
+    if status == 'running':
+        saved, failed, progress = conn.execute(
+            "SELECT COUNT(*) FILTER (WHERE status = 'done'), COUNT(*) FILTER (WHERE status = 'error'), "
+            "COALESCE(SUM(progress) FILTER (WHERE status = 'downloading'), 0) "
+            "FROM music_jobs WHERE batch_id = ?", (batch_id,),
+        ).fetchone()
+    return {'status': status, 'total': total, 'saved': saved, 'failed': failed,
+            'progress': min(1, (saved + failed + progress) / total)}
+
+
+def _queue_playlist(conn, idea_id, playlist_key, playlist, user_id):
+    with conn:
+        conn.execute('BEGIN IMMEDIATE')
+        _retire_batches(conn, user_id)
+        active = conn.execute(
+            "SELECT idea_id, playlist FROM music_playlist_batches WHERE user_id = ? AND status = 'running'",
+            (user_id,),
+        ).fetchone()
+        if active:
+            return ('running' if tuple(active) == (idea_id, playlist_key) else 'busy'), None
+        saved = _saved_songs(conn, idea_id)
+        keys = [entry['key'] for entry in playlist['entries'] if entry['key'] not in saved]
+        if not keys:
+            return 'ready', None
+        day = _today()
+        if len(keys) > max(DAILY_LIMIT - _used_today(conn, user_id, day), 0):
+            return 'limit', None
+        if any(_busy(conn, idea_id, key) for key in keys):
+            return 'busy', None
+        inserted = conn.execute(
+            "INSERT INTO music_playlist_batches (user_id, idea_id, playlist, total, status, updated_at) "
+            "VALUES (?, ?, ?, ?, 'running', ?)", (user_id, idea_id, playlist_key, len(keys), _now_utc()),
+        )
+        batch_id = inserted.lastrowid
+        for key in keys:
+            _reserve_track(conn, idea_id, key, user_id, DEFAULT_FORMAT, batch_id=batch_id, day=day)
+        return 'queued', (batch_id, keys)
+
+
+def _run_playlist(idea_id, user_id, username, batch_id, keys):
+    import app as A
+    from contextlib import closing
+
+    try:
+        for key in keys:
+            with closing(A.get_conn()) as conn, conn:
+                active = conn.execute(
+                    "UPDATE music_playlist_batches SET updated_at = ? WHERE id = ? AND status = 'running'",
+                    (_now_utc(), batch_id),
+                )
+                if active.rowcount == 0:
+                    return
+                conn.execute(
+                    "UPDATE music_jobs SET status = 'downloading', updated_at = ? "
+                    "WHERE idea_id = ? AND track = ? AND batch_id = ? AND status = 'queued'",
+                    (_now_utc(), idea_id, _job_track(key, DEFAULT_FORMAT), batch_id),
+                )
+            _run(idea_id, user_id, username, key, DEFAULT_FORMAT, batch_id)
+    finally:
+        with closing(A.get_conn()) as conn, conn:
+            conn.execute(
+                "UPDATE music_jobs SET status = 'error', error = 'Playlist download interrupted. Try again.' "
+                "WHERE batch_id = ? AND status IN ('queued', 'downloading')", (batch_id,),
+            )
+            conn.execute(
+                "UPDATE music_playlist_batches SET status = 'done', "
+                "saved = (SELECT COUNT(*) FROM music_jobs WHERE batch_id = ? AND status = 'done'), "
+                "failed = (SELECT COUNT(*) FROM music_jobs WHERE batch_id = ? AND status = 'error') "
+                "WHERE id = ? AND status = 'running'", (batch_id, batch_id, batch_id),
+            )
 
 
 def _claim(conn, idea_id, key, user_id, output_format) -> str:
@@ -419,31 +574,19 @@ def _claim(conn, idea_id, key, user_id, output_format) -> str:
         if any(_ready(conn, idea_id, key, fmt) for fmt in FORMATS):
             conn.rollback()
             return 'ready'
-        cutoff = f'-{STALE_SECONDS} seconds'
-        if conn.execute(
-            "SELECT 1 FROM music_jobs WHERE idea_id = ? AND track IN (?, ?) "
-            "AND status = 'downloading' AND updated_at >= datetime('now', ?)",
-            (idea_id, *(_job_track(key, fmt) for fmt in FORMATS), cutoff),
-        ).fetchone():
-            conn.rollback()
+        _retire_batches(conn, user_id)
+        if _busy(conn, idea_id, key):
+            conn.commit()
             return 'busy'
         if _used_today(conn, user_id) >= DAILY_LIMIT:
-            conn.rollback()
+            conn.commit()
             return 'limit'
-        cur = conn.execute('''
-            INSERT INTO music_jobs (idea_id, track, status, phase, progress, error, user_id, day, updated_at)
-            VALUES (?, ?, 'downloading', 'finding', 0, NULL, ?, ?, ?)
-            ON CONFLICT (idea_id, track) DO UPDATE
-               SET status = 'downloading', phase = 'finding', progress = 0, error = NULL, user_id = excluded.user_id,
-                   day = excluded.day, updated_at = excluded.updated_at
-             WHERE music_jobs.status != 'downloading'
-                OR music_jobs.updated_at < datetime('now', ?)''',
-            (idea_id, _job_track(key, output_format), user_id, _today(), _now_utc(), cutoff))
+        _reserve_track(conn, idea_id, key, user_id, output_format)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return 'claimed' if cur.rowcount == 1 else 'busy'
+    return 'claimed'
 
 
 def _ready(conn, idea_id, key, output_format):
@@ -455,7 +598,21 @@ def _ready(conn, idea_id, key, output_format):
     ).fetchone()
 
 
-def _run(idea_id, user_id, username, key, output_format):
+def _saved_songs(conn, idea_id):
+    files = {}
+    for filename, in conn.execute(
+        "SELECT filename FROM idea_media WHERE idea_id = ? AND media_type = 'audio' ORDER BY id", (idea_id,),
+    ):
+        match = _SAVED_SONG.search(filename)
+        if match:
+            source, ident, fmt = match.groups()
+            key = f'{source}:{ident}'
+            if key not in files or fmt == 'mp3':
+                files[key] = filename
+    return files
+
+
+def _run(idea_id, user_id, username, key, output_format, batch_id=None):
     import app as A
     job = _job_track(key, output_format)
     folder = os.path.join(TMP_DIR, uuid.uuid4().hex)
@@ -472,7 +629,7 @@ def _run(idea_id, user_id, username, key, output_format):
         value = last if p is None else max(last, min(p, 0.99))
         if phase != stage or value - last >= _PROGRESS_STEP or now - last_update >= 10:
             last, stage, last_update = value, phase, now
-            _set_job(idea_id, job, phase=phase, progress=round(value, 3))
+            _set_job(idea_id, job, batch_id=batch_id, phase=phase, progress=round(value, 3))
 
     try:
         got = _fetch(key, folder, progress, output_format)
@@ -496,9 +653,19 @@ def _run(idea_id, user_id, username, key, output_format):
                 # Checked in the same transaction as the insert: a note deleted while
                 # the song downloaded gets nothing attached and leaves no file behind.
                 conn.execute('BEGIN IMMEDIATE')
+                reservation = conn.execute(
+                    "SELECT day FROM music_jobs WHERE idea_id = ? AND track = ? "
+                    "AND batch_id IS ? AND status = 'downloading'", (idea_id, job, batch_id),
+                ).fetchone()
+                if reservation is None:
+                    return
                 row = conn.execute('SELECT media_type FROM ideas WHERE id = ? AND user_id = ?',
                                    (idea_id, user_id)).fetchone()
-                if row is None or any(_ready(conn, idea_id, key, fmt) for fmt in FORMATS):
+                if row is None:
+                    conn.rollback()
+                    _set_job(idea_id, job, batch_id=batch_id, status='error', progress=0, error='This note was deleted.')
+                    return
+                if any(_ready(conn, idea_id, key, fmt) for fmt in FORMATS):
                     conn.rollback()
                 else:
                     os.replace(got['path'], dest)
@@ -517,18 +684,23 @@ def _run(idea_id, user_id, username, key, output_format):
                         'palette = ?, updated_at = ? WHERE idea_id = ? AND track = ?',
                         (got['title'], got['artist'], got['artwork'], json.dumps(palette) if palette else None,
                          _now_utc(), idea_id, job))
+                    conn.execute(
+                        "INSERT INTO music_quota_usage VALUES (?, ?, 1) "
+                        "ON CONFLICT(user_id, day) DO UPDATE SET completed = completed + 1",
+                        (user_id, reservation[0]),
+                    )
                     if key.startswith('yt:'):
                         count_youtube_download(conn, now[:10], size)
                     conn.commit()
             finally:
                 conn.close()
-        _set_job(idea_id, job, status='done', progress=1)
+        _set_job(idea_id, job, batch_id=batch_id, status='done', progress=1)
     except TooLarge:
         A.app.logger.info('music download skipped, over %d bytes: %s', MAX_BYTES, key)
-        _set_job(idea_id, job, status='error', progress=0, error=_TOO_LARGE_ERROR)
+        _set_job(idea_id, job, batch_id=batch_id, status='error', progress=0, error=_TOO_LARGE_ERROR)
     except Exception:
         A.app.logger.exception('music download failed for %s', key)
-        _set_job(idea_id, job, status='error', progress=0, error=_FRIENDLY_ERROR)
+        _set_job(idea_id, job, batch_id=batch_id, status='error', progress=0, error=_FRIENDLY_ERROR)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -615,25 +787,32 @@ def export_mp3(filename):
 
     output = tempfile.TemporaryFile()
     try:
-        subprocess.run(
-            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', path, '-vn', '-threads', '1',
-             '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
-            stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=90,
-        )
-        size = output.tell()
-        if size > MAX_BYTES:
-            output.close()
-            return jsonify({'error': _TOO_LARGE_ERROR}), 413
-        output.seek(0)
+        size = _encode_mp3(path, output)
         response = send_file(output, mimetype='audio/mpeg', as_attachment=True,
                              download_name=os.path.basename(filename)[:-4] + '.mp3')
         response.content_length = size
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
+    except TooLarge:
+        output.close()
+        return jsonify({'error': _TOO_LARGE_ERROR}), 413
     except (OSError, subprocess.SubprocessError):
         output.close()
         return jsonify({'error': "Couldn't make an MP3 copy. Try again in a bit."}), 502
+
+
+def _encode_mp3(path, output):
+    subprocess.run(
+        ['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', path, '-vn', '-threads', '1',
+         '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
+        stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=90,
+    )
+    size = output.tell()
+    if size > MAX_BYTES:
+        raise TooLarge()
+    output.seek(0)
+    return size
 
 
 @bp.route('/ideas/<int:idea_id>/music', methods=['DELETE'])
@@ -701,14 +880,26 @@ def music_status(idea_id):
     conn = A.get_conn()
     try:
         _schema(conn)
-        playlists = [music_playlists.describe_playlist(conn, key) for key in music_playlists.playlist_keys(content)]
+        if conn.execute(
+            "SELECT 1 FROM music_playlist_batches WHERE user_id = ? AND status = 'running' "
+            "AND updated_at < datetime('now', ?)", (user_id, f'-{BATCH_STALE_SECONDS} seconds'),
+        ).fetchone():
+            with conn:
+                _retire_batches(conn, user_id)
+        playlists = [music_playlists.describe_playlist(conn, key, idea_id) for key in music_playlists.playlist_keys(content)]
         keys = track_keys(content)
         if playlists:
             jobs = {row[0] for row in conn.execute('SELECT track FROM music_jobs WHERE idea_id = ?', (idea_id,))}
-            keys.extend(
-                entry['key'] for playlist in playlists for entry in (playlist['entries'] or [])
-                if any(_job_track(entry['key'], fmt) in jobs for fmt in FORMATS)
-            )
+            saved_songs = _saved_songs(conn, idea_id)
+            for playlist in playlists:
+                playlist['batch'] = _batch_details(conn, idea_id, playlist['key'])
+                entries = playlist['entries'] or []
+                saved = [entry['key'] for entry in entries if entry['key'] in saved_songs]
+                playlist['saved_count'] = len(saved)
+                keys.extend(saved)
+                keys.extend(entry['key'] for entry in entries if any(
+                    _job_track(entry['key'], fmt) in jobs for fmt in FORMATS
+                ))
         tracks = [_track(conn, idea_id, key, fmt) for key in dict.fromkeys(keys) for fmt in FORMATS]
         left = max(DAILY_LIMIT - _used_today(conn, user_id), 0)
     finally:
@@ -742,9 +933,159 @@ def music_playlist(idea_id):
                     A.app.logger.warning('Could not load a %s playlist', key.split(':', 1)[0])
                     return jsonify({'error': "Couldn't load this playlist. Open it on its source site or try again."}), 502
                 music_playlists.store_playlist(conn, key, playlist)
-        return jsonify(music_playlists.describe_playlist(conn, key)), 200
+        return jsonify(music_playlists.describe_playlist(conn, key, idea_id)), 200
     finally:
         conn.close()
+
+
+@bp.route('/ideas/<int:idea_id>/music/playlist-download', methods=['POST'])
+def music_playlist_download(idea_id):
+    import app as A
+    note, err = _note(idea_id)
+    if err:
+        return err
+    user_id, username, content = note
+    if not _allowed(username):
+        return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
+    body = request.get_json(silent=True)
+    key = body.get('key') if isinstance(body, dict) else None
+    if key not in music_playlists.playlist_keys(content):
+        return jsonify({'error': 'That playlist link is not in this note.'}), 400
+
+    conn = A.get_conn()
+    try:
+        _schema(conn)
+        playlist = music_playlists.cached_playlist(conn, key, fresh=True)
+        if playlist is None:
+            return jsonify({'error': 'Load the playlist tracks before downloading.'}), 409
+        if playlist['truncated'] or playlist['entry_count'] > DAILY_LIMIT:
+            return jsonify({'error': f'Download all is available for playlists with up to {DAILY_LIMIT} songs.'}), 422
+        if not playlist['entries']:
+            return jsonify({'error': 'No downloadable songs were found.'}), 422
+        status, reservation = _queue_playlist(conn, idea_id, key, playlist, user_id)
+    finally:
+        conn.close()
+    if status == 'limit':
+        return jsonify({'error': "This playlist needs more downloads than you have left today."}), 429
+    if status == 'busy':
+        return jsonify({'error': 'Wait for the current playlist or song download to finish.'}), 409
+    if reservation:
+        batch_id, keys = reservation
+        threading.Thread(target=_run_playlist, args=(idea_id, user_id, username, batch_id, keys), daemon=True).start()
+    return jsonify({'status': status}), 200 if status == 'ready' else 202
+
+
+@bp.route('/ideas/<int:idea_id>/music/playlist-artwork')
+def music_playlist_artwork(idea_id):
+    import app as A
+    note, err = _note(idea_id)
+    key = request.args.get('playlist')
+    if err or key not in music_playlists.playlist_keys(note[2]):
+        return jsonify({'error': 'Not found'}), 404
+    conn = A.get_conn()
+    try:
+        music_playlists.ensure_schema(conn)
+        playlist = music_playlists.cached_playlist(conn, key)
+    finally:
+        conn.close()
+    if playlist is None:
+        return jsonify({'error': 'Not found'}), 404
+    track = request.args.get('track')
+    artwork = playlist.get('artwork')
+    if track:
+        artwork = next((entry.get('artwork') for entry in playlist['entries'] if entry['key'] == track), None)
+    if not artwork:
+        return jsonify({'error': 'Not found'}), 404
+
+    filename = hashlib.sha256(artwork.encode()).hexdigest() + '.jpg'
+    path = os.path.join(PLAYLIST_ARTWORK_DIR, filename)
+    if not os.path.isfile(path):
+        try:
+            data = _download_image(artwork)
+            if not data:
+                return jsonify({'error': 'Not found'}), 404
+            jpeg, _ = _square_cover(data)
+            _write_cover('.playlists/' + filename[:-4], jpeg)
+        except (OSError, ValueError):
+            return jsonify({'error': 'Not found'}), 404
+    response = send_file(os.path.abspath(path), mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+class _ZipBuffer:
+    """Unseekable output for zipfile. Drain it after each audio chunk."""
+    def __init__(self):
+        self.chunks = []
+        self.offset = 0
+
+    def write(self, data):
+        self.chunks.append(data)
+        self.offset += len(data)
+        return len(data)
+
+    def tell(self):
+        return self.offset
+
+    def flush(self):
+        pass
+
+    def drain(self):
+        chunks, self.chunks = self.chunks, []
+        return chunks
+
+
+def _playlist_zip(files):
+    sink = _ZipBuffer()
+    with zipfile.ZipFile(sink, 'w', compression=zipfile.ZIP_STORED) as archive:
+        for name, path in files:
+            audio = open(path, 'rb') if path.lower().endswith('.mp3') else tempfile.TemporaryFile()
+            with audio:
+                if not path.lower().endswith('.mp3'):
+                    _encode_mp3(path, audio)
+                with archive.open(name, 'w', force_zip64=True) as member:
+                    while chunk := audio.read(256 * 1024):
+                        member.write(chunk)
+                        yield from sink.drain()
+                yield from sink.drain()
+    yield from sink.drain()
+
+
+@bp.route('/ideas/<int:idea_id>/music/playlist-zip')
+def music_playlist_zip(idea_id):
+    import app as A
+    note, err = _note(idea_id)
+    if err:
+        return err
+    key = request.args.get('playlist')
+    if key not in music_playlists.playlist_keys(note[2]):
+        return jsonify({'error': 'That playlist link is not in this note.'}), 400
+    conn = A.get_conn()
+    try:
+        music_playlists.ensure_schema(conn)
+        playlist = music_playlists.cached_playlist(conn, key)
+        saved = _saved_songs(conn, idea_id)
+    finally:
+        conn.close()
+    if playlist is None or not playlist.get('entries') or 'entry_count' not in playlist:
+        return jsonify({'error': 'Load the playlist first.'}), 409
+    if playlist['truncated'] or playlist['entry_count'] > DAILY_LIMIT:
+        return jsonify({'error': f'Save all is available for playlists with up to {DAILY_LIMIT} songs.'}), 422
+    files = []
+    for index, entry in enumerate(playlist['entries'], 1):
+        filename = saved.get(entry['key'])
+        path = safe_join('uploads', filename) if filename else None
+        if not path or not os.path.isfile(path):
+            return jsonify({'error': 'Download the remaining songs before saving the playlist.'}), 409
+        name = A.sanitize_filename(entry['title'])[:100].strip('._') or 'Song'
+        files.append((f'{index:02d} - {name}.mp3', path))
+    title = A.sanitize_filename(playlist['title'])[:100].strip('._') or 'Playlist'
+    return Response(_playlist_zip(files), mimetype='application/zip', headers={
+        'Content-Disposition': f"attachment; filename=playlist.zip; filename*=UTF-8''{quote(title + '.zip', safe='')}",
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+    })
 
 
 @bp.route('/ideas/<int:idea_id>/music', methods=['POST'])

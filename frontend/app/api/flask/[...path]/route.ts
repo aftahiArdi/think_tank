@@ -5,7 +5,7 @@ import { AUTH_COOKIE, verifyToken } from "@/lib/auth-token";
 import { captureAuthorization } from "@/lib/capture-auth";
 
 // Uploads: media, and documents (always served as octet-stream downloads).
-const BINARY_CONTENT_TYPE = /^((image|video|audio)\/|application\/octet-stream)/;
+const BINARY_CONTENT_TYPE = /^((image|video|audio)\/|application\/(octet-stream|zip))/;
 
 async function proxy(req: NextRequest) {
   const apiUrl = process.env.API_URL || "http://localhost:6000";
@@ -66,6 +66,12 @@ async function proxy(req: NextRequest) {
 
         if (BINARY_CONTENT_TYPE.test(contentType)) {
           responseHeaders.set("cache-control", "private, no-store");
+          if (contentType.startsWith("application/zip")) {
+            resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, {
+              status: res.statusCode || 500, headers: responseHeaders,
+            }));
+            return;
+          }
 
           // Stream binary content (images, video, audio) — no buffering.
           // The browser often walks away mid-file (a seek, leaving the page);

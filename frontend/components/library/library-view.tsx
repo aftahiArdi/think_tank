@@ -11,6 +11,7 @@ import useSWRInfinite from "swr/infinite";
 import { Disc3, Download, ExternalLink, FileText, Image as ImageIcon, LayoutGrid, Link2, List, Music2, Pause, Play, Search, Video, Youtube } from "lucide-react";
 import { FileCard, NoteSongs, SaveButton, SongRow, saveItem } from "@/components/music/attachments";
 import { Artwork } from "@/components/music/player-bar";
+import { PlaylistPreview } from "@/components/music/playlist-preview";
 import { extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { fetchIdea } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
@@ -18,7 +19,7 @@ import {
   LIBRARY_TYPES, audioQueue, libraryUrl, readView, searchPlaceholder, songFor, toTrack,
   type LibraryPage, type LibraryType, type LinkItem, type MediaItem, type ViewMode,
 } from "@/lib/library";
-import { displayName, fileExtension, hasMusicPlaylist, isVoiceMemo, musicKeys, uniqueAttachments } from "@/lib/media";
+import { displayName, fileExtension, isVoiceMemo, musicKeys, musicPlaylistKey, uniqueAttachments } from "@/lib/media";
 import { extendQueue, play, usePlayer, type Track } from "@/lib/player";
 import { thumbUrl } from "@/lib/utils/thumb";
 import type { Idea, IdeaMedia } from "@/lib/types";
@@ -114,6 +115,8 @@ function CoverTile({ track, queue, onOpen }: { track: Track; queue: Track[]; onO
 /** A link as an icon: its downloaded song if there is one, else a tile that
  *  opens its note (where a song can be downloaded). */
 function LinkTile({ item, audio, queue, onOpen }: { item: LinkItem; audio: NonNullable<LinkItem["media"]>; queue: Track[]; onOpen: (track: Track) => void }) {
+  const playlist = musicPlaylistKey(item.url);
+  if (playlist) return <PlaylistPreview ideaId={item.idea_id} playlistKey={playlist} tile />;
   const song = songFor(item.url, audio);
   if (song) {
     const track = toTrack({ ...song, kind: "media", idea_id: item.idea_id, original_name: "", timestamp: item.timestamp, snippet: "" });
@@ -132,7 +135,7 @@ function LinkTile({ item, audio, queue, onOpen }: { item: LinkItem; audio: NonNu
           <span className="max-w-full truncate text-[11px]">{host}</span>
         </span>
       )}
-      {(musicKeys(item.url).length > 0 || hasMusicPlaylist(item.url)) && (
+      {musicKeys(item.url).length > 0 && (
         <span className="absolute top-1 right-1 rounded-full p-1 text-white" style={{ backgroundColor: "rgba(0,0,0,0.55)" }}><Download size={12} aria-label="Not downloaded" /></span>
       )}
     </Link>
@@ -185,6 +188,8 @@ function LoadedSongs({ item, onOpen }: { item: LinkItem; onOpen: (track: Track) 
 }
 
 function LinkRow({ item, withSongs, onOpen }: { item: LinkItem; withSongs: boolean; onOpen: (track: Track) => void }) {
+  const playlist = musicPlaylistKey(item.url);
+  if (playlist) return <PlaylistPreview ideaId={item.idea_id} playlistKey={playlist} />;
   return (
     <div>
       <a href={item.url} target="_blank" rel="noopener noreferrer"

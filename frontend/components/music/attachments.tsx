@@ -9,7 +9,7 @@ import {
 import { toast } from "sonner";
 import type { IdeaMedia } from "@/lib/types";
 import { coverUrl, displayName, fileExtension, formatBytes, hasMusicPlaylist, musicKeys, trackInfo, uniqueAttachments } from "@/lib/media";
-import { downloadMusic, fetchMusic, loadMusicPlaylist, removeMusicDownload, type MusicFormat, type MusicPlaylist, type MusicTrack } from "@/lib/api";
+import { downloadMusic, downloadMusicPlaylist, fetchMusic, loadMusicPlaylist, musicPlaylistZipUrl, removeMusicDownload, type MusicFormat, type MusicPlaylist, type MusicTrack } from "@/lib/api";
 import { play, pause, removeFromQueue, usePlayer, type Track } from "@/lib/player";
 import { downloadFiles, saveToDevice, type SaveItem, type TransferProgress } from "@/lib/save-to-device";
 import { getCurrentUsername } from "@/lib/biometric";
@@ -251,18 +251,39 @@ const SOURCE_LABEL = { yt: "YouTube", sp: "Spotify" } as const;
 // Server message for a song over 500 MB: trying again would not help.
 const isTooLarge = (error?: string | null) => !!error && error.includes("500 MB");
 
+function PlaylistArtwork({ url, collection = false, large = false }: { url?: string | null; collection?: boolean; large?: boolean }) {
+  const Icon = collection ? ListMusic : Music2;
+  return (
+    <div className={`relative grid ${large ? "size-20" : "size-12"} shrink-0 place-items-center overflow-hidden rounded-lg`}
+      style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)", color: "var(--foreground)" }}>
+      <Icon size={20} aria-hidden="true" />
+      {url && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={url} src={url} alt="" loading="lazy" decoding="async"
+          className="absolute inset-0 size-full object-cover"
+          onError={(event) => { event.currentTarget.hidden = true; }} />
+      )}
+    </div>
+  );
+}
+
 /** Download buttons for the song links in a note, then its songs, ready to play. */
-export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (track: Track) => void }) {
+export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Idea; onOpenSong?: (track: Track) => void; playlistKey?: string }) {
   const [selected, setSelected] = useState<Partial<Record<string, MusicFormat>>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [loading, setLoading] = useState<string[]>([]);
+  const [startingPlaylist, setStartingPlaylist] = useState<string | null>(null);
+  const openedPlaylist = useRef<string | null>(null);
   const directKeys = musicKeys(idea.content);
   const hasLinks = directKeys.length > 0 || hasMusicPlaylist(idea.content);
   const { data, mutate } = useSWR(hasLinks ? `music-${idea.id}` : null, () => fetchMusic(idea.id), {
     // The app-wide 10s dedupe would skip most updates during the transfer.
     dedupingInterval: 500,
     // Poll only while something is downloading (start() marks it so at once).
-    refreshInterval: (latest) => (latest?.tracks.some((t) => t.status === "downloading") ? 700 : 0),
+    refreshInterval: (latest) => (
+      latest?.tracks.some((t) => t.status === "downloading" || t.status === "queued")
+      || latest?.playlists?.some((playlist) => playlist.batch?.status === "running") ? 700 : 0
+    ),
   });
   const tracks = data?.tracks ?? [];
   const readyCount = tracks.filter((t) => t.status === "ready").length;
@@ -282,7 +303,19 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
 
   const songs = noteTracks(idea, tracks);
   const songMedia = uniqueAttachments(idea.media).filter((m) => m.media_type === "audio" && !/(^|\/)\d+_voice-memo\./.test(m.filename));
-  const playlists = data?.playlists ?? [];
+  const playlists = (data?.playlists ?? []).filter((playlist) => !playlistKey || playlist.key === playlistKey);
+  const pagePlaylist = playlistKey ? playlists[0] : undefined;
+  useEffect(() => {
+    if (!pagePlaylist || pagePlaylist.entries !== null) return;
+    const target = `${idea.id}:${pagePlaylist.key}`;
+    if (openedPlaylist.current === target) return;
+    openedPlaylist.current = target;
+    const key = pagePlaylist.key;
+    setLoading((keys) => [...keys, key]);
+    loadMusicPlaylist(idea.id, key).then(() => mutate()).catch((error) => {
+      toast.error(error instanceof Error ? error.message : "Couldn't load the playlist");
+    }).finally(() => setLoading((keys) => keys.filter((item) => item !== key)));
+  }, [pagePlaylist, idea.id, mutate]);
 
   function getChoices(key: string) {
     const existing = tracks.filter((t) => t.key === key);
@@ -302,11 +335,8 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
     if (playlist.entries === null) {
       setLoading((keys) => [...keys, playlist.key]);
       try {
-        const loaded = await loadMusicPlaylist(idea.id, playlist.key);
-        await mutate((cur) => cur && {
-          ...cur,
-          playlists: cur.playlists?.map((item) => item.key === loaded.key ? loaded : item),
-        }, { revalidate: false });
+        await loadMusicPlaylist(idea.id, playlist.key);
+        await mutate();
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Couldn't load the playlist");
         return;
@@ -315,6 +345,20 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
       }
     }
     setExpanded((keys) => [...keys, playlist.key]);
+  }
+
+  async function downloadAll(key: string) {
+    if (startingPlaylist) return;
+    setStartingPlaylist(key);
+    haptics.tap();
+    try {
+      await downloadMusicPlaylist(idea.id, key);
+      await mutate();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't start the playlist download");
+    } finally {
+      setStartingPlaylist(null);
+    }
   }
 
   const start = async (key: string, format: MusicFormat) => {
@@ -336,9 +380,9 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
     void mutate();
   };
 
-  function renderDownload(key: string, trackName?: string) {
+  function renderDownload(key: string, trackName?: string, artwork?: string | null) {
     const choices = getChoices(key).sort((a, b) => a.format === b.format ? 0 : a.format === "mp3" ? -1 : 1);
-    const t = choices.find((item) => item.status === "downloading")
+    const t = choices.find((item) => item.status === "downloading" || item.status === "queued")
       ?? choices.find((item) => item.format === selected[key]) ?? choices[0];
     if (!t) {
       return trackName ? (
@@ -348,20 +392,18 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
       ) : null;
     }
     const downloading = t.status === "downloading";
+    const queued = t.status === "queued";
     const phase = t.phase ?? (t.progress > 0 ? "transferring" : "finding");
     const percent = phase === "transferring" && t.progress > 0 ? Math.min(99, Math.round(t.progress * 100)) : null;
     const source = SOURCE_LABEL[t.source];
     const formatLabel = t.format.toUpperCase();
     const title = downloading
       ? phase === "finding" ? "Finding the song…" : phase === "finishing" ? "Saving to this note…" : "Downloading audio…"
-      : t.status === "error" ? "Download failed" : "Song link";
+      : queued ? "Queued" : t.status === "error" ? "Download failed" : "Song link";
     return (
       <div key={t.key} className="flex items-center gap-3 rounded-xl p-2 pr-2.5"
         style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}>
-        <div className="w-[52px] h-[52px] rounded-[10px] flex items-center justify-center flex-shrink-0"
-          style={{ backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)", color: "var(--foreground)" }}>
-          <Music2 size={20} />
-        </div>
+        <PlaylistArtwork url={artwork} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2" style={{ color: "var(--foreground)" }}>
             <p className="text-sm font-semibold" role={downloading ? "status" : undefined}>{trackName ?? title}</p>
@@ -369,7 +411,8 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
           </div>
           <p className="text-[11px] truncate flex items-center gap-1" style={{ color: t.status === "error" ? "#ef4444" : "var(--muted-foreground)" }}>
             {t.status === "error" && <AlertCircle size={11} />}
-            {t.status === "error" ? t.error : downloading ? `${trackName ? title : source} · ${formatLabel}` : `${source} · save it to this note`}
+            {t.status === "error" ? t.error : queued ? "Queued for MP3" : downloading
+              ? `${trackName ? title : source} · ${formatLabel}` : `${source} · save it to this note`}
           </p>
           {downloading && (
             <div className="mt-2">
@@ -377,7 +420,7 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
             </div>
           )}
         </div>
-        {!downloading && (
+        {!downloading && !queued && (
           <div className="flex shrink-0 items-center gap-1.5">
             {choices.length > 1 ? (
               <select
@@ -403,36 +446,96 @@ export function NoteSongs({ idea, onOpenSong }: { idea: Idea; onOpenSong?: (trac
     );
   }
 
-  const pending = data?.enabled ? directKeys.map((key) => renderDownload(key)).filter(Boolean) : [];
+  const pending = data?.enabled && !playlistKey ? directKeys.map((key) => renderDownload(key)).filter(Boolean) : [];
+  if (playlistKey && !pagePlaylist) {
+    return <p role="status" className="text-sm text-muted-foreground">{data ? "Playlist unavailable." : "Loading playlist…"}</p>;
+  }
   if (songs.length === 0 && pending.length === 0 && playlists.length === 0) return null;
   return (
     <div className="space-y-2">
-      {songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
+      {!playlistKey && songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
       {pending}
       {playlists.map((playlist) => {
-        const open = expanded.includes(playlist.key);
+        const open = Boolean(playlistKey) || expanded.includes(playlist.key);
         const waiting = loading.includes(playlist.key);
+        const tracksInPlaylist = playlist.entries?.length ?? 0;
+        const remaining = tracksInPlaylist - (playlist.saved_count ?? 0);
+        const limit = data?.daily_limit ?? 30;
+        const tooLarge = playlist.truncated || (playlist.entry_count ?? 0) > limit;
+        const overQuota = remaining > (data?.left_today ?? 0);
+        const batch = playlist.batch;
+        const downloading = batch?.status === "running";
+        const starting = startingPlaylist === playlist.key;
+        const playlistSongs = playlist.entries?.flatMap((entry) => {
+          const index = songMedia.findIndex((item) => trackInfo(item.filename).key === entry.key);
+          return index < 0 ? [] : [songs[index]];
+        }) ?? [];
         return (
           <div key={playlist.key} className="space-y-2 rounded-xl border p-2.5"
             style={{ backgroundColor: "var(--card)", borderColor: "var(--border)" }}>
             <div className="flex items-center gap-2.5" style={{ color: "var(--foreground)" }}>
-              <ListMusic size={21} className="shrink-0" />
+              <PlaylistArtwork url={playlist.artwork} collection large={Boolean(playlistKey)} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{playlist.title ?? `${SOURCE_LABEL[playlist.source]} playlist`}</p>
+                {playlistKey
+                  ? <h1 className="line-clamp-2 text-2xl font-semibold">{playlist.title ?? `${SOURCE_LABEL[playlist.source]} playlist`}</h1>
+                  : <p className="truncate text-sm font-semibold">{playlist.title ?? `${SOURCE_LABEL[playlist.source]} playlist`}</p>}
                 {playlist.entries && (
                   <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>
-                    {playlist.truncated ? `First ${playlist.entries.length} tracks` : `${playlist.entries.length} tracks`}
+                    {playlist.truncated ? `First ${playlist.entries.length} tracks` : `${tracksInPlaylist} tracks`}
                   </p>
                 )}
               </div>
+              {(!playlistKey || playlist.entries === null) && (
               <button type="button" disabled={waiting} aria-expanded={open} onClick={() => void togglePlaylist(playlist)}
                 className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold disabled:opacity-50"
                 style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
-                {waiting ? "Loading tracks…" : open ? "Hide tracks" : playlist.entries ? "Show tracks" : "Load tracks"}
+                {waiting ? "Loading tracks…" : playlist.entries === null ? "Load tracks" : open ? "Hide tracks" : "Show tracks"}
               </button>
+              )}
             </div>
-            {open && (playlist.entries?.length
-              ? playlist.entries.map((entry) => renderDownload(entry.key, entry.title))
+            {tracksInPlaylist > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                {playlistKey && playlistSongs.length > 0 && (
+                  <button type="button" onClick={() => play(playlistSongs[0], playlistSongs)}
+                    className="tap inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-semibold">
+                    <Play size={14} /> Play saved tracks
+                  </button>
+                )}
+                {remaining > 0 && !downloading && (
+                  <button type="button" disabled={tooLarge || overQuota || Boolean(startingPlaylist)}
+                    onClick={() => void downloadAll(playlist.key)}
+                    className="tap inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold disabled:opacity-40"
+                    style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
+                    <Download size={14} /> {starting ? "Starting…" : "Download all MP3"}
+                  </button>
+                )}
+                {remaining === 0 && !tooLarge && (
+                  <a href={musicPlaylistZipUrl(idea.id, playlist.key)} download
+                    className="tap inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold"
+                    style={{ backgroundColor: "var(--foreground)", color: "var(--background)" }}>
+                    <Download size={14} /> Save all
+                  </a>
+                )}
+                {tooLarge ? <p className="text-xs text-muted-foreground">Download all is limited to {limit} songs per playlist.</p>
+                  : overQuota && !downloading ? <p className="text-xs text-muted-foreground">{data?.left_today ?? 0} downloads left today for {remaining} remaining songs.</p>
+                  : remaining === 0 ? <p className="text-xs text-muted-foreground">MP3 ZIP file</p> : null}
+              </div>
+            )}
+            {batch && (downloading || batch.failed > 0) && (
+              <div className="space-y-1.5">
+                <p role="status" className="text-xs text-muted-foreground">
+                  {batch.status === "interrupted" ? "Download interrupted · " : ""}
+                  {batch.saved} of {batch.total} saved{batch.failed > 0 ? ` · ${batch.failed} failed` : ""}
+                </p>
+                {downloading && <DownloadProgress label="Playlist download progress" value={Math.round(batch.progress * 100)} />}
+              </div>
+            )}
+            {open && playlist.entries !== null && (playlist.entries.length
+              ? playlist.entries.map((entry) => {
+                const index = playlistKey ? songMedia.findIndex((item) => trackInfo(item.filename).key === entry.key) : -1;
+                return index < 0 ? renderDownload(entry.key, entry.title, entry.artwork ?? playlist.artwork)
+                  : <SongRow key={entry.key} track={songs[index]} queue={playlistSongs} media={songMedia[index]} canRemove />;
+              })
               : <p className="px-1 text-xs" style={{ color: "var(--muted-foreground)" }}>No downloadable tracks were found in this playlist.</p>)}
           </div>
         );
