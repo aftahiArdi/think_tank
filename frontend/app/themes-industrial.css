@@ -1,0 +1,184 @@
+/* Industrial Gothic (2026-12-06), after cari.institute: "Dark, moody industrial
+   imagery of the late 80s and 90s. Wires, cabling, piping. Peeling paint,
+   grunge-precursor aspects, strange dark machines, often monochrome and moodily
+   lit. Darker variant of Factory Pomo and Whimsicraft."
+   - monochrome steel and soot, lit by one cold light from above
+   - surfaces carry procedural grain and grime; rust shows through the paint
+     at the edges of panels (SVG noise drawn by the browser, no image files)
+   - braided-cable rules, a pipe for the tab bar, rivets on panels
+   - one signal colour, a sodium-lamp amber, for what is live or selected
+   Type (SIL OFL 1.1, Fontsource): Big Shoulders Stencil Display (titles, after
+   stencilled plant markings), IBM Plex Sans Condensed (reading). */
+@font-face{font-family:BigStencil;src:url(/themes/fonts/stencil-800.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:PlexCond;src:url(/themes/fonts/plexcond-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:PlexCond;src:url(/themes/fonts/plexcond-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+
+:root[data-theme="industrial"] {
+  --background: #0b0c0d;
+  --foreground: #d9dcdf;
+  --card: #15171a;
+  --card-foreground: #d9dcdf;
+  --popover: #15171a;
+  --popover-foreground: #d9dcdf;
+  --primary: #e0a046;
+  --primary-foreground: #0b0c0d;
+  --secondary: #1c1f23;
+  --secondary-foreground: #d9dcdf;
+  --muted: #1c1f23;
+  --muted-foreground: #9aa0a6;
+  --accent: #1c1f23;
+  --accent-foreground: #e0a046;
+  --destructive: #d0553a;
+  --border: #33373c;
+  --input: #33373c;
+  --ring: #e0a046;
+  --radius: 0.125rem;
+  --ig-steel: #5d646b;
+  --ig-sodium: #e0a046;
+  --ig-rust: #7a3b1d;
+  /* fine film grain */
+  --ig-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* blotchy grime: dark stains where the noise is high */
+  --ig-grime: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012' numOctaves='4' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.6 0 0 0 -.75'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  /* rust breaking through paint: rust-coloured flecks where noise peaks */
+  --ig-rust-flecks: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='r'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.05' numOctaves='3' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .48 0 0 0 0 .23 0 0 0 0 .11 7 0 0 0 -4.3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23r)'/%3E%3C/svg%3E");
+  /* a braided cable, for rules */
+  --ig-cable: repeating-linear-gradient(115deg, #2a2d31 0 3px, #4a4f55 3px 5px, #1a1c1f 5px 8px);
+  /* four rivets, one per corner */
+  --ig-rivets:
+    radial-gradient(circle at 9px 9px, #8a9097 0 1.5px, #2a2d31 2.5px, transparent 3.5px),
+    radial-gradient(circle at calc(100% - 9px) 9px, #8a9097 0 1.5px, #2a2d31 2.5px, transparent 3.5px),
+    radial-gradient(circle at 9px calc(100% - 9px), #8a9097 0 1.5px, #2a2d31 2.5px, transparent 3.5px),
+    radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), #8a9097 0 1.5px, #2a2d31 2.5px, transparent 3.5px);
+  --ig-label: BigStencil, "Arial Narrow", sans-serif;
+  --tt-tile-radius: 2px;
+}
+
+/* Type */
+:root[data-theme="industrial"] body, :root[data-theme="industrial"] button, :root[data-theme="industrial"] input,
+:root[data-theme="industrial"] textarea, :root[data-theme="industrial"] [role=dialog] {
+  font-family: PlexCond, "Arial Narrow", sans-serif !important;
+}
+:root[data-theme="industrial"] :is(h1, h2, [data-slot="dialog-title"], [data-slot="drawer-title"]):not(.tt-title) {
+  font-family: var(--ig-label) !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .06em; color: #c8ccd0;
+}
+/* Title: stencilled on the plant wall, half-lit */
+:root[data-theme="industrial"] .tt-title {
+  background: none !important; -webkit-text-fill-color: #c8ccd0 !important;
+  font-family: var(--ig-label) !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .08em; font-size: 26px !important;
+  text-shadow: 0 1px 0 #000, 0 -1px 0 rgba(255, 255, 255, .06);
+}
+:root[data-theme="industrial"] .tt-card [class*="text-xs"] { color: #8c939a !important; text-transform: uppercase; letter-spacing: .06em; }
+
+/* The room: soot, one cold light from above, grain over everything */
+:root[data-theme="industrial"] body {
+  background: radial-gradient(90% 55% at 50% -8%, rgba(160, 178, 196, .16), transparent 70%), #0b0c0d !important;
+}
+:root[data-theme="industrial"] body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 200;
+  background: var(--ig-grain), radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, .55));
+}
+
+/* Header: dark plate over a braided cable */
+:root[data-theme="industrial"] header.tt-header {
+  background: var(--ig-cable) bottom / 100% 5px no-repeat, #0e1012 !important; padding-bottom: 7px;
+  border-bottom: 0 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Panels: painted steel plates, grimy, rust at the edges, riveted */
+:root[data-theme="industrial"] :is(.tt-card, .tt-panel, .tt-rewind-note) {
+  background:
+    var(--ig-rivets),
+    var(--ig-grime),
+    radial-gradient(130% 120% at 50% 50%, transparent 62%, rgba(122, 59, 29, .0) 62%),
+    linear-gradient(#17191c, #121417) !important;
+  border: 1px solid #2c3034 !important; border-radius: 2px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), inset 0 0 0 1px #0a0b0c, 0 3px 10px rgba(0, 0, 0, .6) !important;
+  position: relative;
+}
+/* rust creeping in from the panel edges, masked to the border region */
+:root[data-theme="industrial"] .tt-card::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .75 !important;
+  background: var(--ig-rust-flecks) !important;
+  -webkit-mask-image: radial-gradient(130% 120% at 50% 50%, transparent 58%, #000 100%);
+  mask-image: radial-gradient(130% 120% at 50% 50%, transparent 58%, #000 100%);
+}
+:root[data-theme="industrial"] .tt-card:active { box-shadow: inset 0 0 0 1px var(--ig-sodium), 0 2px 6px rgba(0, 0, 0, .6) !important; }
+:root[data-theme="industrial"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; }
+:root[data-theme="industrial"] :is(.tt-capture-input, [data-slot="input"]) {
+  background: #08090a !important; border: 1px solid #2c3034 !important; border-radius: 2px !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .8) !important;
+}
+:root[data-theme="industrial"] .tt-capture-input:focus { border-color: var(--ig-sodium) !important; }
+
+/* Banner and prompt: a warning plate under a sodium lamp */
+:root[data-theme="industrial"] :is(.tt-banner, .tt-prompt) {
+  background: var(--ig-rivets), var(--ig-grime), radial-gradient(80% 140% at 15% 0%, rgba(224, 160, 70, .28), transparent 70%), #141210 !important;
+  border: 1px solid #3a3226 !important; border-left: 6px solid var(--ig-sodium) !important; border-radius: 2px !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .6) !important;
+}
+:root[data-theme="industrial"] :is(.tt-banner, .tt-prompt) span:first-of-type { font-family: var(--ig-label) !important; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--ig-sodium) !important; }
+:root[data-theme="industrial"] :is(.tt-banner, .tt-prompt) :is(p, span) { color: #cfd2d5; }
+:root[data-theme="industrial"] :is(.tt-banner, .tt-prompt) svg { color: var(--ig-sodium) !important; }
+
+/* Segmented controls: a recessed channel; the selection is lit sodium */
+:root[data-theme="industrial"] .tt-well {
+  background: #08090a !important; border: 1px solid #23262a !important; border-radius: 2px !important; box-shadow: inset 0 2px 6px rgba(0, 0, 0, .8) !important;
+}
+:root[data-theme="industrial"] .tt-well button { border-radius: 1px !important; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+:root[data-theme="industrial"] .tt-thumb { background: var(--ig-sodium) !important; color: #0b0c0d !important; border-radius: 1px !important; box-shadow: 0 0 14px rgba(224, 160, 70, .35) !important; }
+
+/* Buttons: cast plates */
+:root[data-theme="industrial"] :is(.tt-key, .tt-tool) {
+  background: var(--ig-grain), linear-gradient(#2a2e33, #1a1d20) !important; color: #c8ccd0 !important;
+  border: 1px solid #0a0b0c !important; border-radius: 2px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 2px 0 #050506 !important;
+}
+:root[data-theme="industrial"] :is(.tt-key, .tt-tool) :is(svg, span) { color: #c8ccd0 !important; }
+:root[data-theme="industrial"] :is(.tt-key, .tt-tool, .tt-primary, .tt-fab):active { transform: translateY(1px); box-shadow: inset 0 2px 4px rgba(0, 0, 0, .7) !important; }
+:root[data-theme="industrial"] .tt-primary {
+  background: var(--ig-sodium) !important; color: #0b0c0d !important; border: 0 !important; border-radius: 2px !important;
+  font-family: var(--ig-label) !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .08em; font-size: 1.1em;
+}
+:root[data-theme="industrial"] .tt-primary:disabled { background: #23262a !important; color: #9aa0a6 !important; }
+/* The + button: a valve wheel housing */
+:root[data-theme="industrial"] .tt-fab {
+  background: radial-gradient(circle at 50% 35%, #3a3f45, #16181b 70%) !important; color: var(--ig-sodium) !important;
+  border: 2px solid #0a0b0c !important; border-radius: 50% !important;
+  box-shadow: 0 0 0 3px #2a2e33, 0 0 0 4px #0a0b0c, 0 6px 14px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .12) !important;
+}
+:root[data-theme="industrial"] .tt-fab svg { color: var(--ig-sodium) !important; }
+
+/* Tags: stamped metal tags on a wire */
+:root[data-theme="industrial"] .tt-chip {
+  background: linear-gradient(#25292d, #1a1d20) !important; color: #b9bec3 !important; border: 1px solid #0a0b0c !important; border-radius: 2px !important;
+  text-transform: uppercase; letter-spacing: .06em; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07) !important;
+}
+:root[data-theme="industrial"] .tt-chip[aria-pressed="true"] { background: var(--ig-sodium) !important; color: #0b0c0d !important; }
+
+/* Tab bar and music player: a length of pipe */
+:root[data-theme="industrial"] .tt-glass {
+  background: linear-gradient(180deg, #1b1e21 0%, #4a5058 22%, #2a2e33 45%, #121417 80%, #0a0b0c 100%) !important;
+  border: 1px solid #050506 !important; border-radius: 34px !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .7) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="industrial"] nav :is(svg, span) { color: #c8ccd0 !important; }
+:root[data-theme="industrial"] nav span { text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+:root[data-theme="industrial"] .tt-tab-pill { background: var(--ig-sodium) !important; border-radius: 24px !important; box-shadow: 0 0 14px rgba(224, 160, 70, .4) !important; }
+:root[data-theme="industrial"] nav [aria-current="page"] :is(svg, span) { color: #0b0c0d !important; }
+
+/* Sheets, dialogs, toasts */
+:root[data-theme="industrial"] :is(.tt-sheet, [data-slot="drawer-content"]) {
+  background: var(--ig-cable) top / 100% 5px no-repeat, var(--ig-grime), #101214 !important; border: 0 !important; padding-top: 5px;
+}
+:root[data-theme="industrial"] [data-slot="dialog-content"] {
+  background: var(--ig-rivets), var(--ig-grime), #15171a !important; border: 1px solid #2c3034 !important; border-radius: 2px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .8) !important;
+}
+:root[data-theme="industrial"] .tt-sheet-handle div { background: var(--ig-cable) !important; height: 5px; }
+:root[data-theme="industrial"] [data-sonner-toast] {
+  background: #15171a !important; color: #d9dcdf !important; border: 1px solid #2c3034 !important; border-left: 4px solid var(--ig-sodium) !important; border-radius: 2px !important;
+}
+
+:root[data-theme="industrial"] :where(button, a, [role="button"], textarea, input):focus-visible { outline: 2px solid var(--ig-sodium) !important; outline-offset: 2px; }
+:root[data-theme="industrial"] .tt-tile { box-shadow: 0 0 0 1px #0a0b0c, inset 0 1px 0 rgba(255, 255, 255, .06); }

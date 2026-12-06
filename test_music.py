@@ -580,6 +580,19 @@ def test_downloaded_song_gets_a_local_cover_and_colours(cl, monkeypatch):
     assert cl.get(track["artwork"].replace("/api/flask", ""), headers={"X-Think-Tank-User": "nobody"}).status_code == 404
 
 
+def test_deleting_the_note_removes_the_song_and_its_cover(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    monkeypatch.setattr(music, "_download_image", lambda url: _jpeg(640, 640, (20, 90, 200)))
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    wait(cl, "ready")
+    (song,) = sql("SELECT filename FROM idea_media WHERE idea_id = 50")[0]
+    cover = music._cover_path(song)
+    assert os.path.isfile(os.path.join("uploads", song)) and os.path.isfile(cover)
+    assert cl.delete("/ideas/50", headers=ME).status_code == 200
+    assert not os.path.exists(os.path.join("uploads", song))
+    assert not os.path.exists(cover)
+
+
 def test_song_without_a_cover_never_points_at_a_remote_image(cl, monkeypatch):
     monkeypatch.setattr(music, "_fetch", fake_fetch)
     cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)

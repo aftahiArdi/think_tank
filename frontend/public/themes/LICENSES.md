@@ -93,3 +93,73 @@ All under the SIL Open Font License 1.1 (https://openfontlicense.org), served fr
 ## Archivo (Brutalist theme), `fonts/archivo-var.woff2`
 
 Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo). Licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). Subset to Latin and converted to WOFF2.
+
+## Fonts for the remaining themes (2026-12-05)
+
+All under the SIL Open Font License 1.1 (https://openfontlicense.org), Latin subset WOFF2 via Fontsource, served from public/themes/fonts/:
+
+- newsreader-*.woff2: Newsreader, Production Type. Soft Neutral.
+- sora-*.woff2: Sora, The Sora Project Authors. Glass Modern.
+- mona-*.woff2: Mona Sans, GitHub. Midnight.
+- victor-*.woff2: Victor Mono, Rubjo. Moonlight.
+- jetbrains-*.woff2: JetBrains Mono, The JetBrains Mono Project Authors. Nord.
+- plexmono-*.woff2: IBM Plex Mono, IBM Corp. Gruvbox.
+- literata-*.woff2: Literata, The Literata Project Authors (TypeTogether). Warm.
+- alegreya-*.woff2: Alegreya, The Alegreya Project Authors (Huerta Tipográfica). Forest.
+- chakra-*.woff2: Chakra Petch, Cadson Demak. Tactical.
+- barlowsc-*.woff2: Barlow Semi Condensed, The Barlow Project Authors. Runner.
+- anton-400.woff2: Anton, The Anton Project Authors (Vernon Adams). Phantom headings.
+- jost-*.woff2: Jost, Owen Earl (indestructible type*). NieR Beige.
+- patrickhand-400.woff2: Patrick Hand, Patrick Wagesreiter. Blackboard.
+- pixelify-*.woff2: Pixelify Sans, The Pixelify Sans Project Authors. Balatro headings.
+- nunito-*.woff2: Nunito, The Nunito Project Authors (Vernon Adams, Cyreal), SIL OFL 1.1, via Fontsource. Neumorphic, Neumorphic Dark.
+
+## EVA theme (app/themes-eva.css)
+
+Colours, CRT treatment and component patterns adapted from nerv-ui, https://github.com/TheGreatGildo/nerv-ui :
+
+```
+MIT License
+
+Copyright (c) 2026 TheGreatGildo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Fonts, SIL OFL 1.1 via Fontsource: notoserifdisplay-900.woff2 (Noto Serif Display, Google), sairaxc-700.woff2 (Saira Extra Condensed, Omnibus-Type); JetBrains Mono as above. The show's typeface, Matisse EB (Fontworks), is not used: it may not be redistributed. Helvetica and the Japanese Mincho faces are named system fonts, not shipped. No Evangelion or NERV artwork or logos are included.
+
+## Psychedelia theme (app/themes-psychedelia.css)
+
+SIL OFL 1.1 via Fontsource: unbounded-800.woff2 (Unbounded, The Unbounded Project Authors), vt323-400.woff2 (VT323, Peter Hull), spacegrotesk-*.woff2 (Space Grotesk, The Space Grotesk Project Authors / Florian Karsten). Colours and patterns are drawn in CSS; no artwork is copied.
+
+## Cassette Futurism theme (app/themes-cassette.css)
+
+michroma-400.woff2: Michroma, Vernon Adams, SIL OFL 1.1 via Fontsource. IBM Plex Mono as above.
+
+## Industrial Gothic theme (app/themes-industrial.css)
+
+SIL OFL 1.1 via Fontsource: stencil-800.woff2 (Big Shoulders Stencil Display, Patric King / Chicago Design Studio), plexcond-*.woff2 (IBM Plex Sans Condensed, IBM Corp). Textures are SVG noise generated in CSS; no image files.
+
+## 2001 theme (app/themes-odyssey.css)
+
+Reuses Michroma, Jost and IBM Plex Mono (all SIL OFL 1.1, listed above). Typeface choices follow Typeset in the Future's survey of 2001: A Space Odyssey. No film stills, logos or artwork are included.
+
+## Field theme (app/themes-te.css)
+
+SIL OFL 1.1 via Fontsource: spacemono-*.woff2 (Space Mono, Colophon Foundry). Inspired by Teenage Engineering hardware; not affiliated, and no TE logos, product images or typefaces are included.

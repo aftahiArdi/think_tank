@@ -52,4 +52,12 @@ export const THEMES: ThemeInfo[] = [
   { name: "aero-pool", label: "Aero Pool", bg: "#10382c", card: "#17463a", accent: "#6ff2c4", group: "Retro", art: "/themes/aero-pool.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" } },
   { name: "balatro", label: "Balatro", bg: "#1b3a31", card: "#2a3437", accent: "#fe5f55", group: "Games" },
   { name: "brutalist", label: "Brutalist", bg: "#f3eedd", card: "#ffffff", accent: "#00c2cb", group: "Minimal", light: true },
+  { name: "neumorphic", label: "Neumorphic", bg: "#e6e9ef", card: "#e6e9ef", accent: "#3b5bdb", group: "Minimal", light: true },
+  { name: "neumorphic-dark", label: "Neumorphic Dark", bg: "#1f2126", card: "#1f2126", accent: "#8fa8ff", group: "Minimal" },
+  { name: "eva", label: "EVA", bg: "#07050c", card: "#120c1c", accent: "#9cff3c", group: "Art", by: { name: "nerv-ui by TheGreatGildo, after Neon Genesis Evangelion", url: "https://github.com/TheGreatGildo/nerv-ui" } },
+  { name: "psychedelia", label: "Psychedelia", bg: "#07060d", card: "#100e1b", accent: "#c6ff00", group: "Art" },
+  { name: "cassette", label: "Cassette Futurism", bg: "#1b1916", card: "#26231f", accent: "#f0a030", group: "Retro" },
+  { name: "industrial", label: "Industrial Gothic", bg: "#0b0c0d", card: "#15171a", accent: "#e0a046", group: "Art" },
+  { name: "odyssey", label: "2001", bg: "#000000", card: "#0b0b0c", accent: "#ff2a1a", group: "Art" },
+  { name: "te", label: "Field", bg: "#161719", card: "#1f2023", accent: "#ff5a1f", group: "Art" },
 ];

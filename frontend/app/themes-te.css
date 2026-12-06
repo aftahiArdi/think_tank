@@ -1,0 +1,154 @@
+/* Field (2026-12-06): inspired by Teenage Engineering's instruments (OP-1,
+   EP-133, TX-6): a dark graphite body, tiny lowercase technical labels,
+   graph-paper dot grid, chunky square keys, and the four colour-coded encoders
+   (blue, green, white, orange) as the only colour. Orange is the one action
+   colour. Dark, as the user prefers for theme reworks. Not affiliated; no TE
+   logos, product art or typefaces are used.
+   Type: Space Mono (SIL OFL 1.1, Colophon Foundry) for labels and the title;
+   the system sans for reading, which keeps long notes easy. */
+@font-face{font-family:SpaceMono;src:url(/themes/fonts/spacemono-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:SpaceMono;src:url(/themes/fonts/spacemono-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+
+:root[data-theme="te"] {
+  --background: #161719;
+  --foreground: #eeeeec;
+  --card: #1f2023;
+  --card-foreground: #eeeeec;
+  --popover: #1f2023;
+  --popover-foreground: #eeeeec;
+  --primary: #ff5a1f;
+  --primary-foreground: #111111;
+  --secondary: #2a2b2f;
+  --secondary-foreground: #eeeeec;
+  --muted: #2a2b2f;
+  --muted-foreground: #a3a4a8;
+  --accent: #2a2b2f;
+  --accent-foreground: #ff5a1f;
+  --destructive: #ff3b30;
+  --border: #34353a;
+  --input: #34353a;
+  --ring: #ff5a1f;
+  --radius: 0.375rem;
+  --te-blue: #3d7bff;
+  --te-green: #27c46b;
+  --te-white: #eeeeec;
+  --te-orange: #ff5a1f;
+  --te-mono: SpaceMono, ui-monospace, monospace;
+  /* the four encoders, as a row of dots */
+  --te-dots:
+    radial-gradient(circle, var(--te-blue) 0 4px, transparent 4.5px) 0 50% / 14px 14px no-repeat,
+    radial-gradient(circle, var(--te-green) 0 4px, transparent 4.5px) 14px 50% / 14px 14px no-repeat,
+    radial-gradient(circle, var(--te-white) 0 4px, transparent 4.5px) 28px 50% / 14px 14px no-repeat,
+    radial-gradient(circle, var(--te-orange) 0 4px, transparent 4.5px) 42px 50% / 14px 14px no-repeat;
+  --tt-tile-radius: 6px;
+}
+
+/* Type: system sans to read, mono for every label */
+:root[data-theme="te"] body, :root[data-theme="te"] input, :root[data-theme="te"] textarea, :root[data-theme="te"] [role=dialog] {
+  font-family: "Inter", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important;
+}
+:root[data-theme="te"] button { font-family: var(--te-mono) !important; }
+:root[data-theme="te"] :is(h1, h2, [data-slot="dialog-title"], [data-slot="drawer-title"]):not(.tt-title) {
+  font-family: var(--te-mono) !important; font-weight: 700 !important; text-transform: lowercase; letter-spacing: -.01em;
+}
+/* Title: small lowercase mono, followed by the four encoder dots */
+:root[data-theme="te"] .tt-title {
+  background: none !important; -webkit-text-fill-color: var(--te-white) !important;
+  font-family: var(--te-mono) !important; font-weight: 700 !important; text-transform: lowercase; letter-spacing: -.02em; font-size: 22px !important;
+}
+:root[data-theme="te"] header .tt-title::after {
+  content: ""; display: inline-block; width: 56px; height: 14px; margin-left: 10px; vertical-align: middle; background: var(--te-dots);
+}
+:root[data-theme="te"] .tt-card [class*="text-xs"] { font-family: var(--te-mono) !important; text-transform: lowercase; color: #8e8f94 !important; }
+
+/* Body: graphite with a graph-paper dot grid, like the manuals */
+:root[data-theme="te"] body {
+  background: radial-gradient(circle, rgba(255, 255, 255, .07) 0 1px, transparent 1.5px) 0 0 / 16px 16px, #161719 !important;
+}
+
+/* Header */
+:root[data-theme="te"] header.tt-header {
+  background: #161719 !important; border-bottom: 1px solid #2a2b2f !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Panels: flat machined plates */
+:root[data-theme="te"] :is(.tt-card, .tt-panel, .tt-rewind-note) {
+  background: #1f2023 !important; border: 1px solid #2e2f33 !important; border-radius: 6px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04) !important;
+}
+:root[data-theme="te"] .tt-card::before { display: none; }
+:root[data-theme="te"] .tt-card:active { border-color: var(--te-orange) !important; }
+:root[data-theme="te"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; }
+:root[data-theme="te"] :is(.tt-capture-input, [data-slot="input"]) {
+  background: #111214 !important; border: 1px solid #2e2f33 !important; border-radius: 6px !important; box-shadow: none !important;
+}
+:root[data-theme="te"] .tt-capture-input:focus { border-color: var(--te-orange) !important; }
+
+/* Banner and prompt: the little black screen, white mono, encoder dots */
+:root[data-theme="te"] :is(.tt-banner, .tt-prompt) {
+  background: #0a0a0b !important;
+  border: 1px solid #2e2f33 !important; border-radius: 8px !important; box-shadow: inset 0 0 0 4px #1a1b1d !important;
+}
+:root[data-theme="te"] :is(.tt-banner, .tt-prompt) :is(span, p) { font-family: var(--te-mono) !important; text-transform: lowercase; color: #eeeeec; }
+:root[data-theme="te"] :is(.tt-banner, .tt-prompt) svg { color: var(--te-orange) !important; }
+
+/* Segmented controls: a row of keys; the selected one is orange */
+:root[data-theme="te"] .tt-well {
+  background: #111214 !important; border: 1px solid #2e2f33 !important; border-radius: 6px !important; box-shadow: none !important;
+}
+:root[data-theme="te"] .tt-well button { border-radius: 4px !important; text-transform: lowercase; }
+:root[data-theme="te"] .tt-thumb { background: var(--te-orange) !important; color: #111 !important; border-radius: 4px !important; box-shadow: none !important; }
+
+/* Keys: chunky square keys with a soft bevel */
+:root[data-theme="te"] :is(.tt-key, .tt-tool) {
+  background: linear-gradient(#333438, #2a2b2f) !important; color: var(--te-white) !important;
+  border: 1px solid #111214 !important; border-radius: 6px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 2px 0 #0c0c0d !important;
+}
+:root[data-theme="te"] :is(.tt-key, .tt-tool) :is(svg, span) { color: var(--te-white) !important; }
+:root[data-theme="te"] :is(.tt-key, .tt-tool, .tt-primary, .tt-fab):active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08) !important; }
+:root[data-theme="te"] .tt-primary {
+  background: var(--te-orange) !important; color: #111 !important; border: 0 !important; border-radius: 6px !important;
+  font-weight: 700 !important; text-transform: lowercase; box-shadow: 0 2px 0 #8a2e0c !important;
+}
+:root[data-theme="te"] .tt-primary:disabled { background: #2a2b2f !important; color: #a3a4a8 !important; box-shadow: none !important; }
+:root[data-theme="te"] .tt-fab {
+  background: var(--te-orange) !important; color: #111 !important; border: 1px solid #111214 !important; border-radius: 10px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 3px 0 #8a2e0c, 0 6px 14px rgba(0, 0, 0, .4) !important;
+}
+:root[data-theme="te"] .tt-fab svg { color: #111 !important; }
+
+/* Tags: mono labels with an encoder-colour dot, rotating */
+:root[data-theme="te"] .tt-chip {
+  background: #1f2023 !important; color: var(--te-white) !important; border: 1px solid #34353a !important; border-radius: 999px !important;
+  font-family: var(--te-mono) !important; text-transform: lowercase; font-size: .8em;
+}
+:root[data-theme="te"] .tt-chip::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--te-blue);
+}
+:root[data-theme="te"] .tt-chip:nth-child(4n+2)::before { background: var(--te-green); }
+:root[data-theme="te"] .tt-chip:nth-child(4n+3)::before { background: var(--te-white); }
+:root[data-theme="te"] .tt-chip:nth-child(4n+4)::before { background: var(--te-orange); }
+:root[data-theme="te"] .tt-chip[aria-pressed="true"] { background: var(--te-white) !important; color: #111 !important; border-color: var(--te-white) !important; }
+
+/* Tab bar and music player: the black control strip */
+:root[data-theme="te"] .tt-glass {
+  background: #0e0e0f !important; border: 1px solid #2e2f33 !important; border-radius: 12px !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .45) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="te"] nav span { font-family: var(--te-mono) !important; text-transform: lowercase; letter-spacing: -.02em; }
+:root[data-theme="te"] .tt-tab-pill { background: #2a2b2f !important; border-radius: 8px !important; box-shadow: inset 0 -2px 0 var(--te-orange) !important; }
+:root[data-theme="te"] nav [aria-current="page"] :is(svg, span) { color: var(--te-orange) !important; }
+
+/* Sheets, dialogs, toasts */
+:root[data-theme="te"] :is(.tt-sheet, [data-slot="drawer-content"]) { background: #1a1b1d !important; border: 0 !important; border-top: 1px solid #34353a !important; }
+:root[data-theme="te"] [data-slot="dialog-content"] { background: #1f2023 !important; border: 1px solid #34353a !important; border-radius: 10px !important; }
+:root[data-theme="te"] .tt-sheet-handle div { background: #4a4b50 !important; }
+:root[data-theme="te"] [data-sonner-toast] {
+  background: #0a0a0b !important; color: #eeeeec !important; border: 1px solid #2e2f33 !important; border-radius: 8px !important;
+  font-family: var(--te-mono) !important; text-transform: lowercase;
+}
+
+:root[data-theme="te"] :where(button, a, [role="button"], textarea, input):focus-visible { outline: 2px solid var(--te-orange) !important; outline-offset: 2px; }
+:root[data-theme="te"] .tt-tile { box-shadow: 0 0 0 1px #2e2f33; }

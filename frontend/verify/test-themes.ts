@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
-const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css", "app/themes-brutalist.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky"];
+const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css", "app/themes-brutalist.css", "app/themes-neumorphic.css", "app/themes-eva.css", "app/themes-psychedelia.css", "app/themes-cassette.css", "app/themes-industrial.css", "app/themes-odyssey.css", "app/themes-te.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky", "neumorphic-dark", "eva", "psychedelia", "cassette", "industrial", "odyssey", "te"];
 // Light themes added since: held to the same readability, not darkness.
-const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist"];
+const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist", "neumorphic"];
 
 function vars(name: string): Record<string, string> {
   // A theme may have other one-line rules too: its colour block sets --background.
@@ -47,3 +47,18 @@ for (const name of [...NEW, ...LIGHT]) {
     }
   });
 }
+
+// Every theme sets its own type face, except the house look and two that keep the system font on purpose.
+const PLAIN_FONT = ["minimal-dark", "lilies", "retroism"];
+const ALL = [...readFileSync(join(root, "lib/themes.ts"), "utf8").matchAll(/^\s*\{ name: "([\w-]+)"/gm)].map((m) => m[1]);
+for (const name of ALL.filter((n) => !PLAIN_FONT.includes(n))) {
+  test(`${name} has its own font`, () => {
+    const esc = name.replace(/-/g, "\\-");
+    assert.match(css, new RegExp(`data-theme="${esc}"\\][^{]*\\{[^}]*font-family`), "no font-family rule");
+  });
+}
+test("every font file a theme names exists", () => {
+  for (const m of css.matchAll(/url\((\/themes\/fonts\/[^)]+)\)/g)) {
+    assert.ok(require("node:fs").existsSync(join(root, "public", m[1])), m[1]);
+  }
+});

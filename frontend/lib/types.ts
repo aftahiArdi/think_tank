@@ -126,7 +126,15 @@ export type ThemeName =
   | "aero"
   | "aero-pool"
   | "balatro"
-  | "brutalist";
+  | "brutalist"
+  | "neumorphic"
+  | "neumorphic-dark"
+  | "eva"
+  | "psychedelia"
+  | "cassette"
+  | "industrial"
+  | "odyssey"
+  | "te";
 
 export interface Mood {
   id: number;

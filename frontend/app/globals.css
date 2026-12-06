@@ -5,6 +5,13 @@
 @import "./themes-diinki.css";
 @import "./themes-artists.css";
 @import "./themes-brutalist.css";
+@import "./themes-neumorphic.css";
+@import "./themes-eva.css";
+@import "./themes-psychedelia.css";
+@import "./themes-cassette.css";
+@import "./themes-industrial.css";
+@import "./themes-odyssey.css";
+@import "./themes-te.css";
 
 @custom-variant dark (&:is(.dark *));
 

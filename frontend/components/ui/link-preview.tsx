@@ -3,6 +3,7 @@
 import useSWR from "swr";
 import { ExternalLink } from "@/components/ui/external-link";
 import { useInView } from "@/lib/hooks/use-in-view";
+import { extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 
 const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
 
@@ -11,7 +12,9 @@ function extractFirstNonYouTubeUrl(text: string): string | null {
   let match: RegExpExecArray | null;
   while ((match = URL_REGEX.exec(text)) !== null) {
     const url = match[0];
-    if (!/youtube\.com|youtu\.be/i.test(url)) return url;
+    // A YouTube *video* has its own player card; playlists and channels get
+    // a normal preview here.
+    if (!/youtube\.com|youtu\.be/i.test(url) || !extractYouTubeVideoId(url)) return url;
   }
   return null;
 }
@@ -23,15 +26,17 @@ interface MicrolicMeta {
   hostname: string;
 }
 
+// Read by our own server (previews.py), which remembers each link: microlink,
+// used before, allowed ~50 lookups a day and then left previews blank.
 async function fetchMeta(url: string): Promise<MicrolicMeta> {
-  const res = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`);
-  const json = await res.json();
-  const d = json?.data;
+  const res = await fetch(`/api/flask/link/preview?url=${encodeURIComponent(url)}`);
+  if (!res.ok) throw new Error(String(res.status));
+  const d = await res.json();
   return {
-    title: d?.title ?? null,
-    description: d?.description ?? null,
-    image: d?.image?.url ?? d?.logo?.url ?? null,
-    hostname: new URL(url).hostname.replace(/^www\./, ""),
+    title: d.title ?? null,
+    description: d.description ?? null,
+    image: d.image ?? null,
+    hostname: d.hostname || new URL(url).hostname.replace(/^www\./, ""),
   };
 }
 
@@ -42,7 +47,7 @@ interface LinkPreviewProps {
 
 export function LinkPreview({ content, stopPropagation }: LinkPreviewProps) {
   const url = extractFirstNonYouTubeUrl(content);
-  // Only fire the microlink call once this card is near the viewport. Without
+  // Only ask for the preview once this card is near the viewport. Without
   // this, a 30-card feed mount triggers up to 30 parallel external fetches
   // before the user has even scrolled.
   const { ref, inView } = useInView<HTMLDivElement>("300px 0px");
