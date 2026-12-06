@@ -142,3 +142,46 @@ def test_audio_downloads_as_mp3_with_its_own_name(cl, tmp_path, monkeypatch):
     assert 'oct2.mp3' in res.headers['Content-Disposition']
     assert cl.get(f'/public/{token}/mp3/1', headers=P).status_code == 404  # not audio
     assert cl.get(f'/public/{token}/mp3/0').status_code == 404  # no server marker
+
+
+def test_someone_else_can_save_a_shared_note_with_its_files(cl, tmp_path, monkeypatch):
+    import app as A
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(A.app, 'root_path', str(tmp_path))
+    os.makedirs('uploads/me'); os.makedirs('uploads/.covers/me')
+    with open('uploads/me/5_Artist - Song.yt-abcdefghijk.mp3', 'wb') as f:
+        f.write(b'song')
+    with open('uploads/.covers/me/5_Artist - Song.yt-abcdefghijk.mp3.jpg', 'wb') as f:
+        f.write(b'jpg')
+    idea = note('listen to this')
+    sql("UPDATE ideas SET media_type = 'audio', has_media = 1 WHERE id = ?", (idea,))
+    sql("INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) "
+        "VALUES (?, 'me/5_Artist - Song.yt-abcdefghijk.mp3', 'Artist - Song.mp3', 'audio', 4, 'now')", (idea,))
+    sql("INSERT INTO ideas (content, timestamp, user_id, parent_id, in_thread) VALUES ('private', 'now', 1, ?, 1)", (idea,))
+    token = make(cl, idea)
+
+    friend = {'X-Think-Tank-User': 'other'}
+    assert cl.post(f'/public-links/{token}/save').status_code == 401
+    res = cl.post(f'/public-links/{token}/save', headers=friend)
+    assert res.status_code == 201
+    copy = res.get_json()['id']
+    rows = sql_rows("SELECT user_id, content, media_type FROM ideas WHERE id = ?", (copy,))
+    assert rows == [(2, 'listen to this', 'audio')]
+    (stored,) = sql_rows("SELECT filename FROM idea_media WHERE idea_id = ?", (copy,))[0]
+    assert stored.startswith('other/') and open(os.path.join('uploads', stored), 'rb').read() == b'song'
+    assert os.path.isfile(os.path.join('uploads/.covers', stored + '.jpg'))
+    assert sql_rows("SELECT COUNT(*) FROM ideas WHERE user_id = 2")[0][0] == 1  # thread not copied
+    again = cl.post(f'/public-links/{token}/save', headers=friend).get_json()
+    assert again == {'id': copy, 'already': True}
+    cl.delete(f'/ideas/{idea}/public-link', headers=H)
+    assert cl.post(f'/public-links/AAAAAAAAAAAAAAAAAAAAAA/save', headers=friend).status_code == 404
+
+
+def sql_rows(q, args=()):
+    import sqlite3
+    import app as A
+    conn = sqlite3.connect(A.DB_PATH)
+    try:
+        return conn.execute(q, args).fetchall()
+    finally:
+        conn.close()

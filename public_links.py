@@ -270,3 +270,74 @@ def public_mp3(token, media_id):
     response = send_file(output, mimetype='audio/mpeg', as_attachment=True, download_name=name)
     response.content_length = size
     return response
+
+
+@bp.route('/public-links/<token>/save', methods=['POST'])
+def save_public_note(token):
+    """Copy a shared note (text and attachments, never the thread) into the
+    signed-in user's own notes. Saving the same link twice returns the first copy."""
+    import shutil
+    import app as A
+    user_id = A.get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Sign in to save this.'}), 401
+    conn = A.get_conn()
+    try:
+        note = _resolve(conn, token)
+        if note is None:
+            return jsonify({'error': 'Not found'}), 404
+        conn.execute('''CREATE TABLE IF NOT EXISTS public_link_saves (
+            token TEXT NOT NULL, user_id INTEGER NOT NULL, idea_id INTEGER NOT NULL,
+            PRIMARY KEY (token, user_id))''')
+        done = conn.execute('SELECT s.idea_id FROM public_link_saves s JOIN ideas i ON i.id = s.idea_id '
+                            'WHERE s.token = ? AND s.user_id = ?', (token, user_id)).fetchone()
+        if done:
+            return jsonify({'id': done[0], 'already': True})
+        username = conn.execute('SELECT username FROM users WHERE id = ?', (user_id,)).fetchone()[0]
+        media = conn.execute('SELECT filename, original_name, media_type, file_size FROM idea_media '
+                             'WHERE idea_id = ? ORDER BY id', (note[0],)).fetchall()
+        media = [m for m in media if os.path.isfile(os.path.join('uploads', m[0]))]
+        total = sum(os.path.getsize(os.path.join('uploads', m[0])) for m in media)
+        if A._is_guest(user_id) and A._disk_used(username) + total > A.GUEST_STORAGE_BYTES:
+            return jsonify({'error': 'Not enough space in your account to save these files.'}), 413
+        kind = conn.execute('SELECT media_type FROM ideas WHERE id = ?', (note[0],)).fetchone()[0] or 'text'
+        now = datetime.now(A.VANCOUVER_TZ).strftime('%Y-%m-%d %H:%M:%S')
+        conn.execute('BEGIN IMMEDIATE')
+        new_id = conn.execute('INSERT INTO ideas (content, timestamp, user_id, media_type, has_media) '
+                              'VALUES (?, ?, ?, ?, ?)',
+                              (note[1] or '', now, user_id, kind, 1 if media else 0)).lastrowid
+        root = os.path.realpath('uploads')
+        copied = []
+        try:
+            for filename, original, media_type, size in media:
+                stored = f"{username}/{new_id}_{re.sub(r'^[0-9]+_', '', os.path.basename(filename))}"
+                target = os.path.join('uploads', stored)
+                if not os.path.realpath(target).startswith(root + os.sep):
+                    raise OSError('bad path')
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(os.path.join('uploads', filename), target)
+                copied.append(target)
+                cover = os.path.join('uploads', '.covers', filename + '.jpg')
+                if os.path.isfile(cover):
+                    os.makedirs(os.path.dirname(os.path.join('uploads', '.covers', stored)), exist_ok=True)
+                    shutil.copyfile(cover, os.path.join('uploads', '.covers', stored + '.jpg'))
+                    copied.append(os.path.join('uploads', '.covers', stored + '.jpg'))
+                conn.execute('INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, '
+                             'created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                             (new_id, stored, original, media_type, size, now))
+            conn.execute('INSERT INTO public_link_saves (token, user_id, idea_id) VALUES (?, ?, ?) '
+                         'ON CONFLICT (token, user_id) DO UPDATE SET idea_id = excluded.idea_id',
+                         (token, user_id, new_id))
+            conn.commit()
+        except Exception:
+            A.app.logger.exception('Saving a public note failed')
+            conn.rollback()
+            for path in copied:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            return jsonify({'error': "Couldn't save it. Try again."}), 500
+        return jsonify({'id': new_id, 'already': False}), 201
+    finally:
+        conn.close()

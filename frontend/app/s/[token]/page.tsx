@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Download, FileText, Mic, Music } from "lucide-react";
 import { cache } from "react";
+import { SaveSharedNote } from "@/components/ideas/save-shared-note";
 import { loadPublicNote, type PublicMedia, type PublicNote } from "@/lib/public-note";
 
 // A note shared by public link. Read-only, no sign-in. Shows only what
@@ -168,6 +169,10 @@ export default async function PublicNotePage({ params }: { params: Promise<{ tok
           </ol>
         </section>
       )}
+
+      <div className="mt-10 border-t border-border pt-6">
+        <SaveSharedNote token={token} />
+      </div>
     </main>
   );
 }

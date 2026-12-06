@@ -1,3 +1,4 @@
+import { PendingSaveRunner } from "@/components/ideas/save-shared-note";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { startupImages } from "@/lib/splash";
@@ -66,6 +67,7 @@ export default function RootLayout({
             </BiometricGate>
             <SyncStatus />
             <PlayerBar />
+            <PendingSaveRunner />
             <RetroCat />
           </Providers>
           <Toaster
