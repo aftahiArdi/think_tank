@@ -69,7 +69,7 @@ export function ThemeDock() {
     <>
       {/* Full width and solid, so it also sits cleanly under an iPhone's status bar. */}
       <div className="fixed inset-x-0 top-0 z-40 pb-2.5"
-        style={{ paddingTop: "max(10px, env(safe-area-inset-top))", backgroundColor: "var(--card)", borderBottom: "1px solid var(--border)", boxShadow: "0 10px 28px -14px rgba(0,0,0,0.7)" }}>
+        style={{ paddingTop: "max(10px, var(--tt-top-inset))", backgroundColor: "var(--card)", borderBottom: "1px solid var(--border)", boxShadow: "0 10px 28px -14px rgba(0,0,0,0.7)" }}>
         <div role="region" aria-label="Theme switcher" className="mx-auto max-w-3xl">
           <div className="flex items-center justify-between gap-3 px-4">
             <div className="min-w-0 leading-tight" aria-live="polite">

@@ -323,7 +323,7 @@ function FullPlayer({ onClose }: { onClose: () => void }) {
       >
         <Ambient colours={t.palette?.length ? t.palette : titleColours(t.title)} artwork={t.artwork} />
         <div className="relative flex-1 flex flex-col max-w-md w-full mx-auto px-7"
-          style={{ paddingTop: "calc(env(safe-area-inset-top) + 10px)", paddingBottom: "max(28px, env(safe-area-inset-bottom))" }}>
+          style={{ paddingTop: "calc(var(--tt-top-inset) + 10px)", paddingBottom: "max(28px, env(safe-area-inset-bottom))" }}>
           <div className="flex items-center justify-between h-11">
             <button onClick={dismiss} aria-label="Close player" className="tap w-10 h-10 -ml-2 flex items-center justify-center rounded-full"
               style={{ color: "var(--foreground)" }}>

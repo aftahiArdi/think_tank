@@ -148,7 +148,7 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
         className="flex items-center justify-between px-4 sticky top-0 z-40"
         style={{
           backgroundColor: "var(--background)",
-          paddingTop: "calc(env(safe-area-inset-top) + 12px)",
+          paddingTop: "calc(var(--tt-top-inset) + 12px)",
           paddingBottom: 12,
         }}
       >

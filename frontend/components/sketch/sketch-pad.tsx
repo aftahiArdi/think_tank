@@ -444,7 +444,7 @@ export function SketchPad({ open, onClose, onSave }: SketchPadProps) {
     >
       <div
         className="flex items-center gap-2 px-3 flex-shrink-0"
-        style={{ borderBottom: "1px solid var(--border)", paddingTop: "calc(env(safe-area-inset-top) + 8px)", paddingBottom: 8 }}
+        style={{ borderBottom: "1px solid var(--border)", paddingTop: "calc(var(--tt-top-inset) + 8px)", paddingBottom: 8 }}
       >
         <button onClick={onClose} aria-label="Close sketch" className={key} style={keyStyle}><X size={18} /></button>
         <button onClick={() => step(true)} disabled={!ui.undo} aria-label="Undo" title="Undo (two-finger tap)" className={key} style={keyStyle}><Undo2 size={18} /></button>

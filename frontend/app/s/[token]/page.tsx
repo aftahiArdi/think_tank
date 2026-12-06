@@ -139,7 +139,7 @@ export default async function PublicNotePage({ params }: { params: Promise<{ tok
 
   return (
     <main className="mx-auto min-h-screen max-w-xl px-4 pb-16"
-      style={{ paddingTop: "calc(env(safe-area-inset-top) + 28px)" }}>
+      style={{ paddingTop: "calc(var(--tt-top-inset) + 28px)" }}>
       <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{label(note)} · Shared from Think Tank</p>
       <p className="mt-1 text-sm text-muted-foreground">{written(note.timestamp)}</p>
 

@@ -286,7 +286,7 @@ export function Wrapped({ open, month: initialMonth, onClose }: { open: boolean;
         onPointerCancel={() => { if (holdRef.current) clearTimeout(holdRef.current); setPaused(false); }}
       >
         {/* progress */}
-        <div className="absolute top-0 inset-x-0 z-10 px-3 flex gap-1" style={{ paddingTop: "max(10px, env(safe-area-inset-top))" }}>
+        <div className="absolute top-0 inset-x-0 z-10 px-3 flex gap-1" style={{ paddingTop: "max(10px, var(--tt-top-inset))" }}>
           {Array.from({ length: total }, (_, n) => (
             <div key={n} className="flex-1 h-[3px] rounded-full overflow-hidden" style={{ backgroundColor: "rgba(255,255,255,0.25)" }}>
               <div className="h-full rounded-full"
@@ -306,7 +306,7 @@ export function Wrapped({ open, month: initialMonth, onClose }: { open: boolean;
           ))}
         </div>
         <div className="absolute inset-x-0 z-10 flex items-center justify-between px-4"
-          style={{ top: "calc(max(10px, env(safe-area-inset-top)) + 12px)" }}>
+          style={{ top: "calc(max(10px, var(--tt-top-inset)) + 12px)" }}>
           <button onClick={() => setPicker((v) => !v)} className="flex items-center gap-1 text-[13px] font-semibold">
             {name || "Wrapped"} <ChevronDown size={14} />
           </button>
@@ -318,7 +318,7 @@ export function Wrapped({ open, month: initialMonth, onClose }: { open: boolean;
 
         {picker && data && (
           <div className="absolute inset-x-4 z-20 rounded-2xl p-2 max-h-[50vh] overflow-y-auto animate-in fade-in-0 slide-in-from-top-2"
-            style={{ top: "calc(max(10px, env(safe-area-inset-top)) + 52px)", backgroundColor: "rgba(20,20,24,0.96)", border: "1px solid rgba(255,255,255,0.12)" }}>
+            style={{ top: "calc(max(10px, var(--tt-top-inset)) + 52px)", backgroundColor: "rgba(20,20,24,0.96)", border: "1px solid rgba(255,255,255,0.12)" }}>
             {data.available.map((m) => (
               <button key={m} onClick={() => { setMonth(m); setPicker(false); setI(0); }}
                 className="w-full text-left px-3 py-2 rounded-lg text-sm"

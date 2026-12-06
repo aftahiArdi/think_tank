@@ -12,7 +12,7 @@ export function BackButton() {
   if (!hydrated || window.history.length < 2) return null;
   return (
     <button onClick={() => goBack(router)} className="flex items-center gap-1.5 min-h-11 text-sm font-medium"
-      style={{ color: "var(--muted-foreground)", marginTop: "max(0px, calc(env(safe-area-inset-top) - 36px))" }}>
+      style={{ color: "var(--muted-foreground)", marginTop: "max(0px, calc(var(--tt-top-inset) - 36px))" }}>
       <ArrowLeft size={16} /> Back
     </button>
   );

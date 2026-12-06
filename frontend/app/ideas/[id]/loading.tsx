@@ -30,7 +30,7 @@ export default function IdeaLoading() {
         style={{
           backgroundColor: "var(--background)",
           borderBottom: "1px solid var(--border)",
-          paddingTop: "calc(env(safe-area-inset-top) + 12px)",
+          paddingTop: "calc(var(--tt-top-inset) + 12px)",
           paddingBottom: 12,
         }}
       >

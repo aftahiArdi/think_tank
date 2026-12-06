@@ -156,7 +156,7 @@ function Featured({ id, title, intro, visual, children }: {
 
 export default function AboutPage() {
   return (
-    <main className="min-h-screen px-5 pb-12" style={{ backgroundColor: "var(--background)", color: "var(--foreground)", paddingTop: "calc(env(safe-area-inset-top) + 132px)" }}>
+    <main className="min-h-screen px-5 pb-12" style={{ backgroundColor: "var(--background)", color: "var(--foreground)", paddingTop: "calc(var(--tt-top-inset) + 132px)" }}>
       <div className="mx-auto max-w-3xl space-y-10">
         <BackButton />
         <header className="text-center space-y-4">
