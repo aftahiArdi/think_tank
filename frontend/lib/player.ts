@@ -170,7 +170,7 @@ function syncPosition() {
  *  so the element is created and play() called before anything is awaited. */
 export function play(track: Track, queue: Track[] = [track]) {
   const a = element();
-  if (hub.state.track?.src === track.src) {
+  if (hub.state.track?.src === track.src && !hub.state.error) {
     if (a.paused) void resume();
     return;
   }
@@ -224,11 +224,14 @@ export function restoreSession() {
   a.src = track.src;
   hub.releasePosition = bindAudioResume(a, track.src);
   syncMetadata();
-  if (saved.playing) a.play().catch(() => set({ playing: false }));
+  // Only desktop browsers may start sound without a tap; iPhones wait for one.
+  if (saved.playing && !/iPhone|iPad|iPod/.test(navigator.userAgent)) a.play().catch(() => set({ playing: false }));
 }
 
 export async function resume() {
   const a = element();
+  // A song that failed to load (network drop, app reopened) is loaded again.
+  if (hub.state.error && hub.state.track) { load(hub.state.queue, hub.state.index); return; }
   try {
     await a.play();
   } catch {

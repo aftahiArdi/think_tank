@@ -68,6 +68,15 @@ export async function streamPublicFile(req: Request, token: string, index: strin
   }
   headers.set("cache-control", "private, no-store");
   headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+  // Audio goes whole with its length; iPhone Safari won't play it otherwise.
+  const length = Number(res.headers["content-length"] || 0);
+  if (String(res.headers["content-type"] || "").startsWith("audio/") && length > 0 && length <= 64 * 1024 * 1024) {
+    const parts: Buffer[] = [];
+    for await (const c of res) parts.push(c as Buffer);
+    const buf = Buffer.concat(parts);
+    headers.set("content-length", String(buf.length));
+    return new Response(new Uint8Array(buf), { status: res.statusCode, headers });
+  }
   let done = false;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {

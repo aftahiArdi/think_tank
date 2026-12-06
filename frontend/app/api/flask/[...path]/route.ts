@@ -63,6 +63,31 @@ async function proxy(req: NextRequest) {
         }
 
         const contentType = (res.headers["content-type"] as string) || "";
+        const status = res.statusCode || 500;
+
+        // These statuses can't carry a body; new Response() throws if given one.
+        if (status === 204 || status === 205 || status === 304) {
+          res.resume();
+          resolve(new Response(null, { status, headers: responseHeaders }));
+          return;
+        }
+
+        // Audio is sent whole with its length: iPhone Safari won't play audio
+        // streamed without a Content-Length (especially files whose index sits
+        // at the end, which it reads with a jump). Range requests keep it small.
+        const length = Number(res.headers["content-length"] || 0);
+        if (contentType.startsWith("audio/") && length > 0 && length <= 64 * 1024 * 1024) {
+          const parts: Buffer[] = [];
+          res.on("data", (c: Buffer) => parts.push(c));
+          res.on("end", () => {
+            responseHeaders.set("cache-control", "private, no-store");
+            const body = Buffer.concat(parts);
+            responseHeaders.set("content-length", String(body.length));
+            resolve(new Response(new Uint8Array(body), { status, headers: responseHeaders }));
+          });
+          res.on("error", reject);
+          return;
+        }
 
         if (BINARY_CONTENT_TYPE.test(contentType)) {
           responseHeaders.set("cache-control", "private, no-store");
