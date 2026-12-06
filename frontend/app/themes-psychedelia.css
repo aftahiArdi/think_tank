@@ -1,0 +1,176 @@
+/* Psychedelia, redrawn 2026-12-06 after Cyberdelia (cari.institute): "the
+   psychedelic side of Early Cyber & Silicon Dreams, featuring visual elements
+   like kaleidoscopic palettes, acid colors, fractal forms, and expressive early
+   3D typography", as in "early rave flyers" (late 80s - mid 90s). Its siblings:
+   Early Cyber, "harsh pixelated thermographic imagery with warped fonts" from
+   early desktop publishing (April Greiman, Emigre); Silicon Dreams, "the
+   surrealist aesthetics of the early days of 3D animation".
+   So, deliberately no soft glows, smooth gradients or rounded pills:
+   - colour is posterised: hard-stopped thermal ramps and an ordered dither
+   - a wireframe grid floor in perspective (early 3D) under the page
+   - a hard-edged kaleidoscope burst on the banner
+   - the title is stepped, extruded "3D" type; labels are a bitmap face
+   - cards are flyer layers: flat panes with a hard offset shadow
+   Type (SIL OFL 1.1, Fontsource): Unbounded (wide display, title), VT323
+   (bitmap labels), Space Grotesk (reading). */
+@font-face{font-family:Unbounded;src:url(/themes/fonts/unbounded-800.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:VT323;src:url(/themes/fonts/vt323-400.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:SpaceGrotesk;src:url(/themes/fonts/spacegrotesk-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:SpaceGrotesk;src:url(/themes/fonts/spacegrotesk-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+
+:root[data-theme="psychedelia"] {
+  --background: #07060d;
+  --foreground: #f2f2f2;
+  --card: #100e1b;
+  --card-foreground: #f2f2f2;
+  --popover: #100e1b;
+  --popover-foreground: #f2f2f2;
+  --primary: #c6ff00;
+  --primary-foreground: #07060d;
+  --secondary: #17142a;
+  --secondary-foreground: #f2f2f2;
+  --muted: #17142a;
+  --muted-foreground: #a9a6c4;
+  --accent: #17142a;
+  --accent-foreground: #c6ff00;
+  --destructive: #ff2d55;
+  --border: #3a3560;
+  --input: #3a3560;
+  --ring: #00e5ff;
+  --radius: 0rem;
+  --cy-acid: #c6ff00;
+  --cy-magenta: #ff1fa8;
+  --cy-cyan: #00e5ff;
+  --cy-violet: #3d00ff;
+  --cy-thermal: linear-gradient(90deg, #1a0066 0 14%, #3d00ff 14% 28%, #b000ff 28% 42%, #ff1fa8 42% 56%, #ff2d2d 56% 70%, #ff8a00 70% 84%, #ffe600 84% 100%);
+  --cy-dither: repeating-conic-gradient(rgba(0, 0, 0, .55) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+  --cy-bitmap: VT323, ui-monospace, monospace;
+  --tt-tile-radius: 0px;
+}
+
+/* Type */
+:root[data-theme="psychedelia"] body, :root[data-theme="psychedelia"] button, :root[data-theme="psychedelia"] input,
+:root[data-theme="psychedelia"] textarea, :root[data-theme="psychedelia"] [role=dialog] {
+  font-family: SpaceGrotesk, system-ui, sans-serif !important;
+}
+:root[data-theme="psychedelia"] :is(h1, h2, [data-slot="dialog-title"], [data-slot="drawer-title"]):not(.tt-title) {
+  font-family: Unbounded, system-ui, sans-serif !important; font-weight: 800 !important; letter-spacing: -.01em; color: var(--cy-acid);
+}
+/* Title: early-3D extruded lettering, stepped (no blur), skewed and stretched */
+:root[data-theme="psychedelia"] .tt-title {
+  background: none !important; -webkit-text-fill-color: var(--cy-acid) !important;
+  font-family: Unbounded, system-ui, sans-serif !important; font-weight: 800 !important; letter-spacing: -.02em;
+  transform: skewX(-8deg) scaleY(1.15); transform-origin: left bottom;
+  text-shadow: 1px 1px 0 #ff1fa8, 2px 2px 0 #ff1fa8, 3px 3px 0 #b000ff, 4px 4px 0 #b000ff, 5px 5px 0 #3d00ff, 6px 6px 0 #3d00ff;
+}
+/* Small print and tab labels in the bitmap face */
+:root[data-theme="psychedelia"] .tt-card [class*="text-xs"], :root[data-theme="psychedelia"] nav span {
+  font-family: var(--cy-bitmap) !important; font-size: 15px !important; letter-spacing: .02em; text-transform: uppercase;
+}
+:root[data-theme="psychedelia"] .tt-card [class*="text-xs"] { color: var(--cy-cyan) !important; }
+
+/* Ground: a dithered thermal haze at the top, a wireframe floor at the bottom. Static. */
+:root[data-theme="psychedelia"] body { background: #07060d !important; }
+:root[data-theme="psychedelia"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--cy-dither), linear-gradient(180deg, #3d00ff 0 6%, #1a0066 6% 13%, #0e0540 13% 21%, transparent 21%);
+}
+:root[data-theme="psychedelia"] body::after {
+  content: ""; position: fixed; left: -50%; right: -50%; bottom: 0; height: 34vh; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(0, 229, 255, .35) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(0deg, rgba(0, 229, 255, .35) 1px, transparent 1px) 0 0 / 48px 48px;
+  transform: perspective(260px) rotateX(58deg); transform-origin: bottom center;
+  -webkit-mask-image: linear-gradient(to top, #000 30%, transparent); mask-image: linear-gradient(to top, #000 30%, transparent);
+}
+
+/* Header: flat black with a posterised thermal rule */
+:root[data-theme="psychedelia"] header.tt-header {
+  background: var(--cy-thermal) bottom / 100% 4px no-repeat, #07060d !important; padding-bottom: 6px;
+  border-bottom: 0 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Cards: flyer layers. Flat pane, 1px rule, hard offset shadow in a second ink */
+:root[data-theme="psychedelia"] :is(.tt-card, .tt-panel, .tt-rewind-note) {
+  background: #100e1b !important; border: 1px solid var(--cy-cyan) !important; border-radius: 0 !important;
+  box-shadow: 5px 5px 0 var(--cy-magenta) !important; margin-right: 5px;
+}
+:root[data-theme="psychedelia"] .tt-card::before { display: none; }
+:root[data-theme="psychedelia"] .tt-card:nth-child(3n+2) { border-color: var(--cy-acid) !important; box-shadow: 5px 5px 0 var(--cy-violet) !important; }
+:root[data-theme="psychedelia"] .tt-card:nth-child(3n+3) { border-color: var(--cy-magenta) !important; box-shadow: 5px 5px 0 var(--cy-cyan) !important; }
+:root[data-theme="psychedelia"] .tt-card:active { transform: translate(3px, 3px); box-shadow: 2px 2px 0 var(--cy-magenta) !important; }
+:root[data-theme="psychedelia"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; }
+:root[data-theme="psychedelia"] :is(.tt-capture-input, [data-slot="input"]) {
+  background: #07060d !important; border: 1px solid var(--cy-acid) !important; border-radius: 0 !important; box-shadow: none !important;
+}
+:root[data-theme="psychedelia"] .tt-capture-input:focus { box-shadow: 4px 4px 0 var(--cy-acid) !important; }
+
+/* Banner and prompt: a hard-edged kaleidoscope burst, dithered; text sits on
+   solid black slabs like a flyer's info block */
+:root[data-theme="psychedelia"] :is(.tt-banner, .tt-prompt) {
+  background:
+    var(--cy-dither),
+    repeating-conic-gradient(from 0deg at 85% 50%, #ff1fa8 0 10deg, #ffe600 10deg 20deg, #00e5ff 20deg 30deg, #3d00ff 30deg 40deg) !important;
+  border: 2px solid #f2f2f2 !important; border-radius: 0 !important; box-shadow: 6px 6px 0 #3d00ff !important;
+}
+:root[data-theme="psychedelia"] :is(.tt-banner, .tt-prompt) :is(span, p) { color: #f2f2f2 !important; background: #07060d; padding: 1px 6px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+:root[data-theme="psychedelia"] :is(.tt-banner, .tt-prompt) span:first-of-type { color: var(--cy-acid) !important; font-family: Unbounded, sans-serif !important; font-weight: 800; }
+:root[data-theme="psychedelia"] :is(.tt-banner, .tt-prompt) svg { color: var(--cy-acid) !important; background: #07060d; }
+
+/* Segmented controls: square, the selection is a solid acid block */
+:root[data-theme="psychedelia"] .tt-well {
+  background: #07060d !important; border: 1px solid var(--border) !important; border-radius: 0 !important; box-shadow: none !important;
+}
+:root[data-theme="psychedelia"] .tt-well button { border-radius: 0 !important; font-weight: 700; }
+:root[data-theme="psychedelia"] .tt-thumb { background: var(--cy-acid) !important; color: #07060d !important; border-radius: 0 !important; }
+
+/* Buttons */
+:root[data-theme="psychedelia"] :is(.tt-key, .tt-tool) {
+  background: #07060d !important; background-image: none !important; color: var(--cy-cyan) !important;
+  border: 1px solid var(--cy-cyan) !important; border-radius: 0 !important; box-shadow: 3px 3px 0 var(--cy-violet) !important;
+}
+:root[data-theme="psychedelia"] :is(.tt-key, .tt-tool) :is(svg, span) { color: var(--cy-cyan) !important; }
+:root[data-theme="psychedelia"] :is(.tt-key, .tt-tool, .tt-primary, .tt-fab):active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--cy-violet) !important; }
+:root[data-theme="psychedelia"] .tt-primary {
+  background: var(--cy-acid) !important; color: #07060d !important; border: 0 !important; border-radius: 0 !important;
+  font-family: Unbounded, sans-serif !important; font-weight: 800 !important; box-shadow: 4px 4px 0 var(--cy-magenta) !important;
+}
+:root[data-theme="psychedelia"] .tt-primary:disabled { background: #17142a !important; color: #a9a6c4 !important; box-shadow: none !important; }
+:root[data-theme="psychedelia"] .tt-fab {
+  background: var(--cy-dither), var(--cy-thermal) !important; color: #f2f2f2 !important; border: 2px solid #f2f2f2 !important; border-radius: 0 !important;
+  box-shadow: 5px 5px 0 var(--cy-violet) !important;
+}
+:root[data-theme="psychedelia"] .tt-fab svg { color: #f2f2f2 !important; filter: drop-shadow(1px 1px 0 #07060d); }
+
+/* Tags: bitmap labels in rotating acid inks */
+:root[data-theme="psychedelia"] .tt-chip {
+  border: 1px solid var(--cy-cyan) !important; border-radius: 0 !important; color: var(--cy-cyan) !important; background: #07060d !important;
+  font-family: var(--cy-bitmap) !important; font-size: 17px !important; text-transform: uppercase;
+}
+:root[data-theme="psychedelia"] .tt-chip:nth-child(3n+2) { border-color: var(--cy-magenta) !important; color: var(--cy-magenta) !important; }
+:root[data-theme="psychedelia"] .tt-chip:nth-child(3n+3) { border-color: var(--cy-acid) !important; color: var(--cy-acid) !important; }
+:root[data-theme="psychedelia"] .tt-chip[aria-pressed="true"] { background: var(--cy-acid) !important; border-color: var(--cy-acid) !important; color: #07060d !important; }
+
+/* Tab bar and music player: a black slab with the thermal rule on top */
+:root[data-theme="psychedelia"] .tt-glass {
+  background: var(--cy-thermal) top / 100% 3px no-repeat, #07060d !important; border: 1px solid #3a3560 !important; border-radius: 0 !important;
+  box-shadow: 5px 5px 0 #3d00ff !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="psychedelia"] .tt-tab-pill { background: var(--cy-acid) !important; border-radius: 0 !important; }
+:root[data-theme="psychedelia"] nav [aria-current="page"] :is(svg, span) { color: #07060d !important; }
+
+/* Sheets, dialogs, toasts */
+:root[data-theme="psychedelia"] :is(.tt-sheet, [data-slot="drawer-content"]) {
+  background: var(--cy-thermal) top / 100% 4px no-repeat, #0b0a14 !important; border: 0 !important; border-radius: 0 !important; padding-top: 4px;
+}
+:root[data-theme="psychedelia"] [data-slot="dialog-content"] {
+  background: #100e1b !important; border: 1px solid var(--cy-cyan) !important; border-radius: 0 !important; box-shadow: 8px 8px 0 var(--cy-magenta) !important;
+}
+:root[data-theme="psychedelia"] .tt-sheet-handle div { background: var(--cy-acid) !important; border-radius: 0 !important; }
+:root[data-theme="psychedelia"] [data-sonner-toast] {
+  background: #07060d !important; color: var(--cy-acid) !important; border: 1px solid var(--cy-acid) !important; border-radius: 0 !important;
+  box-shadow: 4px 4px 0 var(--cy-magenta) !important; font-family: var(--cy-bitmap) !important; font-size: 18px !important;
+}
+
+:root[data-theme="psychedelia"] :where(button, a, [role="button"], textarea, input):focus-visible { outline: 2px solid var(--cy-cyan) !important; outline-offset: 2px; }
+:root[data-theme="psychedelia"] .tt-tile { box-shadow: 0 0 0 1px var(--cy-cyan), 3px 3px 0 1px var(--cy-magenta); }

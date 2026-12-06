@@ -1,0 +1,150 @@
+/* Brutalist: after a neo-brutalist design system sheet (brutalist.png).
+   Paper beige, thick black strokes, squared corners with small radii, hard
+   offset shadows, solid teal / yellow / magenta blocks, focus always visible.
+   Type is Archivo (OFL, public/themes/fonts/archivo-var.woff2): condensed and
+   black for headings, normal width for reading. */
+@font-face{font-family:Archivo;src:url(/themes/fonts/archivo-var.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+
+:root[data-theme="brutalist"] {
+  --background: #f3eedd;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #000000;
+  --popover: #ffffff;
+  --popover-foreground: #000000;
+  --primary: #00c2cb;
+  --primary-foreground: #000000;
+  --secondary: #fff200;
+  --secondary-foreground: #000000;
+  --muted: #ffffff;
+  --muted-foreground: #3a3a3a;
+  --accent: #fff200;
+  --accent-foreground: #000000;
+  --destructive: #c000c0;
+  --border: #000000;
+  --input: #000000;
+  --ring: #000000;
+  --radius: 0.25rem;
+  --bru-teal: #00c2cb;
+  --bru-yellow: #fff200;
+  --bru-magenta: #ff00ff;
+  --tt-tile-radius: 4px;
+}
+
+/* Type */
+:root[data-theme="brutalist"] body, :root[data-theme="brutalist"] button, :root[data-theme="brutalist"] input,
+:root[data-theme="brutalist"] textarea, :root[data-theme="brutalist"] [role=dialog] {
+  font-family: Archivo, "Helvetica Neue", Arial, sans-serif !important;
+}
+:root[data-theme="brutalist"] h1, :root[data-theme="brutalist"] h2, :root[data-theme="brutalist"] h3,
+:root[data-theme="brutalist"] [data-slot="dialog-title"], :root[data-theme="brutalist"] [data-slot="drawer-title"] {
+  font-stretch: 75%; font-weight: 900 !important; text-transform: uppercase; letter-spacing: 0;
+}
+:root[data-theme="brutalist"] .tt-title {
+  background: none !important; -webkit-text-fill-color: #000 !important;
+  font-stretch: 70%; font-weight: 900 !important; text-transform: uppercase; letter-spacing: -.01em; font-size: 22px !important;
+}
+
+/* Focus always visible */
+:root[data-theme="brutalist"] :where(button, a, [role="button"], textarea, input):focus-visible {
+  outline: 3px solid #000 !important; outline-offset: 2px; box-shadow: 0 0 0 6px var(--bru-yellow) !important;
+}
+
+/* Header: paper, ruled off with a thick line */
+:root[data-theme="brutalist"] header.tt-header {
+  background: #f3eedd !important; border-bottom: 3px solid #000;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Surfaces: white blocks, 3px stroke, 4px hard shadow */
+:root[data-theme="brutalist"] .tt-card, :root[data-theme="brutalist"] .tt-panel,
+:root[data-theme="brutalist"] .tt-rewind-note, :root[data-theme="brutalist"] .tt-capture-input {
+  background: #fff !important; border: 3px solid #000 !important; border-radius: 6px !important;
+  box-shadow: 4px 4px 0 #000 !important;
+}
+:root[data-theme="brutalist"] .tt-card { margin-right: 4px; transition: transform .08s ease, box-shadow .08s ease !important; }
+:root[data-theme="brutalist"] .tt-card::before { display: none; }
+:root[data-theme="brutalist"] .tt-card:active { transform: translate(3px, 3px) !important; box-shadow: 1px 1px 0 #000 !important; }
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="brutalist"] .tt-card:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 #000 !important; border-color: #000 !important; }
+}
+:root[data-theme="brutalist"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; }
+:root[data-theme="brutalist"] .tt-capture-input:focus { box-shadow: 4px 4px 0 var(--bru-teal), 4px 4px 0 3px #000 !important; }
+
+/* Reflection prompt and banners: solid yellow block */
+:root[data-theme="brutalist"] .tt-prompt, :root[data-theme="brutalist"] .tt-banner {
+  background: var(--bru-yellow) !important; color: #000 !important; border: 3px solid #000 !important;
+  border-radius: 6px !important; box-shadow: 4px 4px 0 #000 !important;
+}
+:root[data-theme="brutalist"] .tt-banner span, :root[data-theme="brutalist"] .tt-prompt * { color: #000 !important; }
+
+/* Segmented controls: recessed track, yellow thumb */
+:root[data-theme="brutalist"] .tt-well {
+  background: #fff !important; border: 3px solid #000 !important; border-radius: 6px !important; box-shadow: none !important;
+}
+:root[data-theme="brutalist"] .tt-well button { border-radius: 2px !important; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+:root[data-theme="brutalist"] .tt-thumb {
+  background: var(--bru-yellow) !important; color: #000 !important; border: 2px solid #000 !important; border-radius: 3px !important;
+}
+
+/* Small buttons */
+:root[data-theme="brutalist"] .tt-key, :root[data-theme="brutalist"] .tt-tool {
+  background: #fff !important; color: #000 !important; border: 2px solid #000 !important; border-radius: 4px !important;
+  box-shadow: 3px 3px 0 #000 !important; background-image: none !important;
+}
+:root[data-theme="brutalist"] .tt-key svg, :root[data-theme="brutalist"] .tt-tool svg, :root[data-theme="brutalist"] .tt-tool span { color: #000 !important; }
+:root[data-theme="brutalist"] .tt-key:active, :root[data-theme="brutalist"] .tt-tool:active {
+  transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000 !important;
+}
+
+/* The one primary action: teal */
+:root[data-theme="brutalist"] .tt-primary {
+  background: var(--bru-teal) !important; color: #000 !important; border: 3px solid #000 !important; border-radius: 6px !important;
+  box-shadow: 4px 4px 0 #000 !important; font-weight: 900 !important; text-transform: uppercase; letter-spacing: .03em;
+}
+:root[data-theme="brutalist"] .tt-primary:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 #000 !important; }
+:root[data-theme="brutalist"] .tt-primary:disabled { background: #d9d4c4 !important; color: #3a3a3a !important; box-shadow: none !important; }
+:root[data-theme="brutalist"] .tt-fab {
+  background: var(--bru-teal) !important; color: #000 !important; border: 3px solid #000 !important; border-radius: 8px !important;
+  box-shadow: 4px 4px 0 #000 !important;
+}
+:root[data-theme="brutalist"] .tt-fab:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 #000 !important; }
+
+/* Tags */
+:root[data-theme="brutalist"] .tt-chip {
+  border: 2px solid #000 !important; border-radius: 4px !important; font-weight: 800 !important;
+  text-transform: uppercase; letter-spacing: .02em; color: #000 !important;
+}
+:root[data-theme="brutalist"] .tt-chip[aria-pressed="true"] { box-shadow: 2px 2px 0 #000 !important; }
+
+/* Tab bar and music player: no glass, a solid white bar */
+:root[data-theme="brutalist"] .tt-glass {
+  background: #fff !important; border: 3px solid #000 !important; border-radius: 8px !important;
+  box-shadow: 4px 4px 0 #000 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="brutalist"] .tt-tab-pill {
+  background-color: var(--bru-teal) !important; border: 2px solid #000 !important; border-radius: 4px !important;
+}
+:root[data-theme="brutalist"] nav [aria-current="page"] svg, :root[data-theme="brutalist"] nav [aria-current="page"] span { color: #000 !important; }
+:root[data-theme="brutalist"] nav span { font-weight: 800; text-transform: uppercase; }
+
+/* Sheets and dialogs */
+:root[data-theme="brutalist"] .tt-sheet, :root[data-theme="brutalist"] [data-slot="drawer-content"] {
+  background: #f3eedd !important; border: 3px solid #000 !important; border-bottom: 0 !important;
+}
+:root[data-theme="brutalist"] [data-slot="dialog-content"] {
+  background: #fff !important; border: 3px solid #000 !important; border-radius: 6px !important; box-shadow: 8px 8px 0 #000 !important;
+}
+:root[data-theme="brutalist"] .tt-sheet-handle div { background: #000 !important; height: 5px; border-radius: 0 !important; }
+:root[data-theme="brutalist"] [data-slot="input"] { border: 2px solid #000 !important; border-radius: 4px !important; }
+
+/* Toasts */
+:root[data-theme="brutalist"] [data-sonner-toast] {
+  background: #fff !important; color: #000 !important; border: 3px solid #000 !important; border-radius: 6px !important;
+  box-shadow: 4px 4px 0 #000 !important; font-family: Archivo, "Helvetica Neue", Arial, sans-serif !important; font-weight: 700;
+}
+:root[data-theme="brutalist"] [data-sonner-toast][data-type="success"] { background: var(--bru-teal) !important; }
+:root[data-theme="brutalist"] [data-sonner-toast][data-type="error"] { background: var(--bru-magenta) !important; }
+
+/* Library icon tiles */
+:root[data-theme="brutalist"] .tt-tile { box-shadow: 0 0 0 2px #000, 3px 3px 0 2px #000; }

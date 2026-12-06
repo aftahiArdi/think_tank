@@ -1,0 +1,163 @@
+/* Cassette Futurism (2026-12-06): "the 70s-and-80s bulky, angular scifi &
+   hardware aesthetic" (cari.institute), Japan's bubble era, Syd Mead.
+   The page names no colours or type, so this follows the genre's hardware, in
+   its dark form (black and gunmetal decks, ship consoles):
+   - dark moulded plastic housings with bevelled panels and a faint grain
+   - smoked display windows glowing amber phosphor, with faint scanlines
+   - the orange / red / brown / mustard stripe of 80s computers and decks
+   - chunky keys that light up when on; cream silk-screened labels
+   Type: Michroma (SIL OFL, after the Microgramma/Eurostile look of the era's
+   hardware labels) for titles and labels; IBM Plex Mono for reading. */
+@font-face{font-family:Michroma;src:url(/themes/fonts/michroma-400.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:PlexMono;src:url(/themes/fonts/plexmono-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:PlexMono;src:url(/themes/fonts/plexmono-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+
+:root[data-theme="cassette"] {
+  --background: #1b1916;
+  --foreground: #ece4d0;
+  --card: #26231f;
+  --card-foreground: #ece4d0;
+  --popover: #26231f;
+  --popover-foreground: #ece4d0;
+  --primary: #f0a030;
+  --primary-foreground: #1b1916;
+  --secondary: #2f2c27;
+  --secondary-foreground: #ece4d0;
+  --muted: #2f2c27;
+  --muted-foreground: #aaa18c;
+  --accent: #2f2c27;
+  --accent-foreground: #f0a030;
+  --destructive: #e8553a;
+  --border: #45403a;
+  --input: #45403a;
+  --ring: #f0a030;
+  --radius: 0.375rem;
+  --cf-screen: #0f0d09;
+  --cf-amber: #ffb02e;
+  --cf-cream: #ece4d0;
+  --cf-stripe: linear-gradient(#e0a526 0 25%, #e8622a 25% 50%, #c8402a 50% 75%, #6b3d22 75% 100%);
+  --cf-label: Michroma, Eurostile, "Microgramma", "Helvetica Neue", sans-serif;
+  --tt-tile-radius: 4px;
+}
+
+/* Type */
+:root[data-theme="cassette"] body, :root[data-theme="cassette"] button, :root[data-theme="cassette"] input,
+:root[data-theme="cassette"] textarea, :root[data-theme="cassette"] [role=dialog] {
+  font-family: PlexMono, ui-monospace, monospace !important;
+}
+:root[data-theme="cassette"] :is(h1, h2, [data-slot="dialog-title"], [data-slot="drawer-title"]):not(.tt-title) {
+  font-family: var(--cf-label) !important; text-transform: uppercase; letter-spacing: .06em; font-size: .95em; color: var(--cf-cream);
+}
+/* Title: amber readout in a smoked display window */
+:root[data-theme="cassette"] .tt-title {
+  font-family: var(--cf-label) !important; font-weight: 400 !important; text-transform: uppercase; letter-spacing: .08em;
+  background: var(--cf-screen) !important; -webkit-background-clip: border-box !important; background-clip: border-box !important;
+  -webkit-text-fill-color: var(--cf-amber) !important; color: var(--cf-amber) !important;
+  padding: 4px 12px 3px; border-radius: 4px; font-size: 20px !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .8), 0 0 0 2px #3a3631, 0 1px 0 3px rgba(255, 255, 255, .06);
+  text-shadow: 0 0 6px rgba(255, 176, 46, .7);
+}
+
+/* Housing: dark moulded plastic with a faint grain */
+:root[data-theme="cassette"] body {
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .012) 0 1px, transparent 1px 3px), #1b1916 !important;
+}
+
+/* Header: the deck's top panel, with the four-colour stripe under it */
+:root[data-theme="cassette"] header.tt-header {
+  background: var(--cf-stripe) bottom / 100% 10px no-repeat, #23201c !important; padding-bottom: 14px;
+  border-bottom: 0 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Panels: raised plates, light top edge, dark lower edge */
+:root[data-theme="cassette"] :is(.tt-card, .tt-panel, .tt-rewind-note) {
+  background: #26231f !important; border: 1px solid #12100d !important; border-radius: 6px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 -1px 0 rgba(0, 0, 0, .4), 0 2px 0 #0e0c0a, 0 4px 10px rgba(0, 0, 0, .35) !important;
+}
+:root[data-theme="cassette"] .tt-card::before { display: none; }
+:root[data-theme="cassette"] .tt-card:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 0 #0e0c0a !important; }
+:root[data-theme="cassette"] .tt-card [class*="text-xs"] { font-family: var(--cf-label) !important; letter-spacing: .04em; text-transform: uppercase; color: #aaa18c; }
+:root[data-theme="cassette"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; border-left: 4px solid #e8622a !important; }
+
+/* Capture box and inputs: recessed */
+:root[data-theme="cassette"] :is(.tt-capture-input, [data-slot="input"]) {
+  background: #14120f !important; border: 1px solid #0b0a08 !important; border-radius: 4px !important;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .6), 0 1px 0 rgba(255, 255, 255, .05) !important;
+}
+:root[data-theme="cassette"] .tt-capture-input:focus { border-color: #f0a030 !important; }
+
+/* Banner and prompt: a CRT window, amber on smoked glass, faint scanlines */
+:root[data-theme="cassette"] :is(.tt-banner, .tt-prompt) {
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .3) 0 1px, transparent 1px 3px), radial-gradient(120% 140% at 50% 40%, #2a241a, #0c0a07) !important;
+  border: 0 !important; border-radius: 10px !important;
+  box-shadow: 0 0 0 4px #33302a, 0 0 0 5px #0b0a08, inset 0 0 24px rgba(0, 0, 0, .7) !important;
+}
+:root[data-theme="cassette"] :is(.tt-banner, .tt-prompt) :is(span, p, svg) { color: var(--cf-amber) !important; text-shadow: 0 0 6px rgba(255, 176, 46, .55); }
+
+/* Segmented controls: a recessed track of keys; the pressed one lights amber */
+:root[data-theme="cassette"] .tt-well {
+  background: #14120f !important; border: 1px solid #0b0a08 !important; border-radius: 6px !important;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .6) !important;
+}
+:root[data-theme="cassette"] .tt-well button { border-radius: 3px !important; text-transform: uppercase; letter-spacing: .02em; font-weight: 600; }
+:root[data-theme="cassette"] .tt-thumb {
+  background: linear-gradient(#ffc04d, #f09a1c) !important; color: #1b1916 !important; border-radius: 3px !important;
+  box-shadow: 0 0 10px rgba(255, 176, 46, .45), inset 0 1px 0 rgba(255, 255, 255, .5) !important;
+}
+
+/* Keys: dark keycaps with a lit top edge */
+:root[data-theme="cassette"] :is(.tt-key, .tt-tool) {
+  background: linear-gradient(#3a3630, #2a2722) !important; color: var(--cf-cream) !important;
+  border: 1px solid #0e0c0a !important; border-radius: 5px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 3px 0 #0e0c0a, 0 4px 6px rgba(0, 0, 0, .35) !important;
+}
+:root[data-theme="cassette"] :is(.tt-key, .tt-tool) :is(svg, span) { color: var(--cf-cream) !important; }
+:root[data-theme="cassette"] :is(.tt-key, .tt-tool, .tt-primary, .tt-fab):active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 1px 0 #0e0c0a !important; }
+:root[data-theme="cassette"] .tt-primary {
+  background: linear-gradient(#ffb94a, #f0a030) !important; color: #1b1916 !important; border: 1px solid #8a5a14 !important; border-radius: 5px !important;
+  font-family: var(--cf-label) !important; text-transform: uppercase; letter-spacing: .08em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 3px 0 #6b3d22 !important;
+}
+:root[data-theme="cassette"] .tt-primary:disabled { background: #2f2c27 !important; color: #aaa18c !important; border-color: #12100d !important; }
+:root[data-theme="cassette"] .tt-fab {
+  background: linear-gradient(#ee6c34, #c8402a) !important; color: #fff !important; border: 1px solid #5a2a14 !important; border-radius: 8px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 4px 0 #5a2a14, 0 6px 12px rgba(0, 0, 0, .4) !important;
+}
+
+/* Tags: small dark keycaps; selected = amber readout */
+:root[data-theme="cassette"] .tt-chip {
+  background: linear-gradient(#3a3630, #2a2722) !important; color: var(--cf-cream) !important; border: 1px solid #0e0c0a !important; border-radius: 4px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 2px 0 #0e0c0a !important; font-family: var(--cf-label) !important; text-transform: uppercase; font-size: .75em; letter-spacing: .04em;
+}
+:root[data-theme="cassette"] .tt-chip[aria-pressed="true"] { background: var(--cf-screen) !important; color: var(--cf-amber) !important; box-shadow: inset 0 1px 3px #000 !important; }
+
+/* Tab bar and music player: the control strip of a deck */
+:root[data-theme="cassette"] .tt-glass {
+  background: linear-gradient(#302d28, #201e1a) !important; border: 1px solid #0b0a08 !important; border-radius: 10px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 4px 12px rgba(0, 0, 0, .45) !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="cassette"] nav span { text-transform: uppercase; letter-spacing: 0; font-weight: 600; }
+:root[data-theme="cassette"] nav :is(svg, span) { color: #cfc6ae !important; }
+:root[data-theme="cassette"] .tt-tab-pill {
+  background: linear-gradient(#ffc04d, #f09a1c) !important; border-radius: 6px !important;
+  box-shadow: 0 0 12px rgba(255, 176, 46, .45), inset 0 1px 0 rgba(255, 255, 255, .5) !important;
+}
+:root[data-theme="cassette"] nav [aria-current="page"] :is(svg, span) { color: #1b1916 !important; }
+
+/* Sheets, dialogs, toasts */
+:root[data-theme="cassette"] :is(.tt-sheet, [data-slot="drawer-content"]) {
+  background: var(--cf-stripe) top / 100% 6px no-repeat, #201e1a !important; border: 0 !important; padding-top: 6px;
+}
+:root[data-theme="cassette"] [data-slot="dialog-content"] {
+  background: #26231f !important; border: 1px solid #0b0a08 !important; border-radius: 8px !important;
+  box-shadow: 0 0 0 4px #33302a, 0 10px 30px rgba(0, 0, 0, .5) !important;
+}
+:root[data-theme="cassette"] .tt-sheet-handle div { background: #5a544a !important; }
+:root[data-theme="cassette"] [data-sonner-toast] {
+  background: var(--cf-screen) !important; color: var(--cf-amber) !important; border: 2px solid #33302a !important; border-radius: 6px !important;
+  font-family: PlexMono, ui-monospace, monospace !important;
+}
+
+:root[data-theme="cassette"] :where(button, a, [role="button"], textarea, input):focus-visible { outline: 2px solid #e8622a !important; outline-offset: 2px; }
+:root[data-theme="cassette"] .tt-tile { box-shadow: 0 0 0 1px #0b0a08, 0 2px 0 1px #0e0c0a; }

@@ -171,7 +171,7 @@ export const IdeaCard = memo(function IdeaCard({
         </p>
       )}
 
-      {/* Link preview — YouTube gets its own component, everything else uses microlink */}
+      {/* Link preview — YouTube gets its own component, everything else gets a server-read preview (previews.py) */}
       {idea.content && (
         extractYouTubeVideoId(idea.content)
           ? <YouTubePreview content={idea.content} stopPropagation />

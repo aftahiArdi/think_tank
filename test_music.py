@@ -102,6 +102,7 @@ def test_download_attaches_an_m4a_to_the_note(cl, monkeypatch):
     assert track["artwork"] == None  # no cover in tests; never a remote URL
     assert sql("SELECT filename, media_type, file_size FROM idea_media") == [(name, "audio", 11)]
     assert sql("SELECT media_type, has_media FROM ideas WHERE id = 50") == [("audio", 1)]
+    assert sql("SELECT downloads, saved_bytes FROM ops_youtube_daily") == [(1, 11)]
     served = cl.get(f"/uploads/{name}", headers=ME)
     assert served.mimetype == "audio/mp4" and served.data == b"audio-bytes"
     part = cl.get(f"/uploads/{name}", headers={**ME, "Range": "bytes=0-4"})
@@ -334,6 +335,19 @@ def test_downloaded_song_gets_a_local_cover_and_colours(cl, monkeypatch):
     # Anyone the note isn't shared with gets nothing.
     assert cl.get(track["artwork"].replace("/api/flask", "")).status_code == 404
     assert cl.get(track["artwork"].replace("/api/flask", ""), headers={"X-Think-Tank-User": "nobody"}).status_code == 404
+
+
+def test_deleting_the_note_removes_the_song_and_its_cover(cl, monkeypatch):
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    monkeypatch.setattr(music, "_download_image", lambda url: _jpeg(640, 640, (20, 90, 200)))
+    cl.post("/ideas/50/music", json={"key": KEY}, headers=ME)
+    wait(cl, "ready")
+    (song,) = sql("SELECT filename FROM idea_media WHERE idea_id = 50")[0]
+    cover = music._cover_path(song)
+    assert os.path.isfile(os.path.join("uploads", song)) and os.path.isfile(cover)
+    assert cl.delete("/ideas/50", headers=ME).status_code == 200
+    assert not os.path.exists(os.path.join("uploads", song))
+    assert not os.path.exists(cover)
 
 
 def test_song_without_a_cover_never_points_at_a_remote_image(cl, monkeypatch):

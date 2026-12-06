@@ -74,12 +74,18 @@ export function BottomNav({ activeTab, onTabChange, onAdd }: BottomNavProps) {
           {pill.w > 0 && (
             <div
               className="tt-tab-pill absolute top-1 bottom-1 rounded-xl"
+              // Moved with transform, not `left`: a transform runs on the GPU
+              // compositor, so the slide stays smooth while the main thread is
+              // busy rendering the tab being opened (animating `left` re-laid
+              // the bar out every frame and stuttered on iPhone).
               style={{
                 width: pill.w,
-                left: pill.x,
+                left: 0,
+                transform: `translate3d(${pill.x}px, 0, 0)`,
+                willChange: "transform",
                 backgroundColor: "var(--foreground)",
                 transition: pill.animate
-                  ? "left 0.38s cubic-bezier(0.34, 1.56, 0.64, 1)"
+                  ? "transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1)"
                   : "none",
               }}
             />

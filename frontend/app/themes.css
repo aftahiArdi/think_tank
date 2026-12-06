@@ -572,6 +572,99 @@
   font-family: Overpass, "Helvetica Neue", Arial, sans-serif !important;
 }
 
+/* ---- Fonts for the remaining themes (2026-12-05, second pass) -------------
+   Every theme now has a type face of its own except three, on purpose:
+   Minimal Dark is the house look (the device's system font), and Lilies and
+   Retroism keep theirs (see CLAUDE.md). All files are SIL OFL 1.1, from
+   Fontsource, listed in public/themes/LICENSES.md.
+   - Soft Neutral: Newsreader, a reading serif, for its paper look.
+   - Glass Modern: Sora, a wide geometric sans.
+   - Midnight: Mona Sans, GitHub's own typeface (Midnight is GitHub's dark palette).
+   - Moonlight: Victor Mono; Nord: JetBrains Mono; Gruvbox: IBM Plex Mono
+     (code themes get a code font, each a different one).
+   - Warm: Literata, a warm book serif.  Forest: Alegreya, calligraphic and organic.
+   - Tactical: Chakra Petch, squared like a HUD.  Runner: Barlow Semi Condensed.
+   - Phantom: Archivo, with Anton for headings.  Void: EB Garamond under its Cinzel headings.
+   - NieR Beige: Jost, a thin geometric sans.  Blackboard: Patrick Hand under its chalk headings.
+   - Balatro: the system rounded font, with Pixelify Sans for headings. */
+@font-face{font-family:Newsreader;src:url(/themes/fonts/newsreader-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Newsreader;src:url(/themes/fonts/newsreader-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Sora;src:url(/themes/fonts/sora-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Sora;src:url(/themes/fonts/sora-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Mona;src:url(/themes/fonts/mona-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Mona;src:url(/themes/fonts/mona-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Victor;src:url(/themes/fonts/victor-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Victor;src:url(/themes/fonts/victor-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:JetBrains;src:url(/themes/fonts/jetbrains-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:JetBrains;src:url(/themes/fonts/jetbrains-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Literata;src:url(/themes/fonts/literata-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Literata;src:url(/themes/fonts/literata-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Alegreya;src:url(/themes/fonts/alegreya-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Alegreya;src:url(/themes/fonts/alegreya-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:PlexMono;src:url(/themes/fonts/plexmono-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:PlexMono;src:url(/themes/fonts/plexmono-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Chakra;src:url(/themes/fonts/chakra-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Chakra;src:url(/themes/fonts/chakra-600.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:BarlowSC;src:url(/themes/fonts/barlowsc-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:BarlowSC;src:url(/themes/fonts/barlowsc-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:Anton;src:url(/themes/fonts/anton-400.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:Jost;src:url(/themes/fonts/jost-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Jost;src:url(/themes/fonts/jost-500.woff2) format("woff2");font-weight:500 900;font-display:swap}
+@font-face{font-family:PatrickHand;src:url(/themes/fonts/patrickhand-400.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:Pixelify;src:url(/themes/fonts/pixelify-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Pixelify;src:url(/themes/fonts/pixelify-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+:root[data-theme="soft-neutral"] body, :root[data-theme="soft-neutral"] button, :root[data-theme="soft-neutral"] input, :root[data-theme="soft-neutral"] textarea, :root[data-theme="soft-neutral"] [role=dialog] {
+  font-family: Newsreader, Georgia, serif !important;
+}
+:root[data-theme="glass-modern"] body, :root[data-theme="glass-modern"] button, :root[data-theme="glass-modern"] input, :root[data-theme="glass-modern"] textarea, :root[data-theme="glass-modern"] [role=dialog] {
+  font-family: Sora, system-ui, sans-serif !important;
+}
+:root[data-theme="midnight"] body, :root[data-theme="midnight"] button, :root[data-theme="midnight"] input, :root[data-theme="midnight"] textarea, :root[data-theme="midnight"] [role=dialog] {
+  font-family: Mona, -apple-system, "Segoe UI", sans-serif !important;
+}
+:root[data-theme="moonlight"] body, :root[data-theme="moonlight"] button, :root[data-theme="moonlight"] input, :root[data-theme="moonlight"] textarea, :root[data-theme="moonlight"] [role=dialog] {
+  font-family: Victor, ui-monospace, monospace !important;
+}
+:root[data-theme="nord"] body, :root[data-theme="nord"] button, :root[data-theme="nord"] input, :root[data-theme="nord"] textarea, :root[data-theme="nord"] [role=dialog] {
+  font-family: JetBrains, ui-monospace, monospace !important;
+}
+:root[data-theme="gruvbox"] body, :root[data-theme="gruvbox"] button, :root[data-theme="gruvbox"] input, :root[data-theme="gruvbox"] textarea, :root[data-theme="gruvbox"] [role=dialog] {
+  font-family: PlexMono, ui-monospace, monospace !important;
+}
+:root[data-theme="warm-charcoal"] body, :root[data-theme="warm-charcoal"] button, :root[data-theme="warm-charcoal"] input, :root[data-theme="warm-charcoal"] textarea, :root[data-theme="warm-charcoal"] [role=dialog] {
+  font-family: Literata, Georgia, serif !important;
+}
+:root[data-theme="forest"] body, :root[data-theme="forest"] button, :root[data-theme="forest"] input, :root[data-theme="forest"] textarea, :root[data-theme="forest"] [role=dialog] {
+  font-family: Alegreya, Georgia, serif !important;
+}
+:root[data-theme="tactical"] body, :root[data-theme="tactical"] button, :root[data-theme="tactical"] input, :root[data-theme="tactical"] textarea, :root[data-theme="tactical"] [role=dialog] {
+  font-family: Chakra, system-ui, sans-serif !important;
+}
+:root[data-theme="runner"] body, :root[data-theme="runner"] button, :root[data-theme="runner"] input, :root[data-theme="runner"] textarea, :root[data-theme="runner"] [role=dialog] {
+  font-family: BarlowSC, "Arial Narrow", sans-serif !important;
+}
+:root[data-theme="phantom"] body, :root[data-theme="phantom"] button, :root[data-theme="phantom"] input, :root[data-theme="phantom"] textarea, :root[data-theme="phantom"] [role=dialog] {
+  font-family: Archivo, "Helvetica Neue", Arial, sans-serif !important;
+}
+:root[data-theme="phantom"] .tt-title, :root[data-theme="phantom"] h1, :root[data-theme="phantom"] h2 {
+  font-family: Anton, Impact, sans-serif !important; font-weight: 400 !important; letter-spacing: .02em;
+}
+:root[data-theme="void"] body, :root[data-theme="void"] button, :root[data-theme="void"] input, :root[data-theme="void"] textarea, :root[data-theme="void"] [role=dialog] {
+  font-family: Garamond, Georgia, serif !important;
+}
+:root[data-theme="nier-beige"] body, :root[data-theme="nier-beige"] button, :root[data-theme="nier-beige"] input, :root[data-theme="nier-beige"] textarea, :root[data-theme="nier-beige"] [role=dialog] {
+  font-family: Jost, "Helvetica Neue", sans-serif !important;
+}
+:root[data-theme="blackboard"] body, :root[data-theme="blackboard"] button, :root[data-theme="blackboard"] input, :root[data-theme="blackboard"] textarea, :root[data-theme="blackboard"] [role=dialog] {
+  font-family: PatrickHand, "Comic Sans MS", cursive !important;
+}
+:root[data-theme="balatro"] body, :root[data-theme="balatro"] button, :root[data-theme="balatro"] input, :root[data-theme="balatro"] textarea, :root[data-theme="balatro"] [role=dialog] {
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif !important;
+}
+:root[data-theme="balatro"] .tt-title, :root[data-theme="balatro"] h1, :root[data-theme="balatro"] h2 {
+  font-family: Pixelify, ui-rounded, system-ui, sans-serif !important;
+}
+
 /* ---- Library icon tiles (.tt-tile) -------------------------------------------
    A light frame in each theme's own language: its border colour, and its card
    corners scaled down for a small square (a theme with square cards gets square

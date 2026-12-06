@@ -12,7 +12,7 @@ import { IconBadge } from "@/components/ui/icon-badge";
 import { PromptLine } from "@/components/ideas/prompt-line";
 import { feedViewState } from "@/lib/feed-view-state";
 import { useReelDrag } from "@/lib/hooks/use-reel-drag";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { X, CornerDownRight, ArrowUpRight, Loader2, MapPin, MessageCircle, ChevronUp, ChevronDown, Mic, Video } from "lucide-react";
@@ -50,16 +50,6 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
     setTextState(t);
     setReplyDraft(ideaId, t);
   };
-  const ref = useRef<HTMLTextAreaElement>(null);
-  // The composer docks just above the on-screen keyboard (iOS doesn't move
-  // fixed/scroll-snapped content out of the keyboard's way by itself).
-  const keyboard = useKeyboardInset();
-
-  useEffect(() => {
-    if (!open) return;
-    ref.current?.focus({ preventScroll: true });
-    void fetchFix(); // so the reply can record where it was written
-  }, [open]);
 
   if (!open) {
     return (
@@ -80,6 +70,26 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
     setText("");
     setOpen(false);
   };
+
+  return <ReplyComposer text={text} setText={setText} send={send} close={() => setOpen(false)} />;
+}
+
+// The open composer is its own component so only it tracks the keyboard: every
+// slide used to run a viewport listener (and a forced layout per event) while
+// its reply box sat closed, which made long Rewind sessions stutter.
+function ReplyComposer({ text, setText, send, close }: {
+  text: string; setText: (t: string) => void; send: () => void; close: () => void;
+}) {
+  const setOpen = (v: boolean) => { if (!v) close(); };
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // The composer docks just above the on-screen keyboard (iOS doesn't move
+  // fixed/scroll-snapped content out of the keyboard's way by itself).
+  const keyboard = useKeyboardInset();
+
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    void fetchFix(); // so the reply can record where it was written
+  }, []);
 
   // Portalled to <body> so no transformed/filtered ancestor can trap the
   // fixed positioning. Tapping the dimmed area closes it (the draft is kept).
@@ -129,8 +139,12 @@ function ReplyBox({ ideaId, onSend }: { ideaId: number; onSend: (text: string) =
   );
 }
 
-function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) => void }) {
+// Memoised: moving to the next note only changes the counter, so the slides
+// themselves (every one loaded so far) must not re-render on each swipe.
+const Slide = memo(function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string, id: number) => void }) {
   const { idea } = item;
+  const [when] = useState(() => fullDate(idea.timestamp));
+  const [ago] = useState(() => agoLabel(idea.timestamp));
   const image = idea.media.find((m) => m.media_type === "image" || m.media_type === "sketch");
   const text = idea.content?.trim() ?? "";
   const size = text.length < 90 ? "text-[28px] md:text-[34px] leading-[1.25] font-semibold" :
@@ -139,14 +153,15 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
 
   return (
     <section className="h-full w-full snap-start snap-always flex flex-col md:justify-center px-5 md:px-0"
-      style={{ paddingTop: "max(76px, calc(env(safe-area-inset-top) + 64px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
+      // Off-screen slides skip layout and paint until they come near.
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 100vh", paddingTop: "max(76px, calc(var(--tt-top-inset) + 64px))", paddingBottom: "max(24px, env(safe-area-inset-bottom))" }}>
       {/* Phone: fills the screen. Desktop: a centred card (see .tt-rewind-card). */}
       <div className="tt-rewind-card w-full max-w-lg mx-auto flex-1 min-h-0 flex flex-col">
         <div className="flex items-center gap-2 mb-2">
           <span className={`text-[11px] font-semibold uppercase tracking-wider px-2 py-1 rounded-full ${item.reason ? "tt-thumb" : ""}`}
             style={{ backgroundColor: item.reason ? "var(--primary)" : "color-mix(in srgb, var(--foreground) 10%, transparent)",
                      color: item.reason ? "var(--primary-foreground)" : "var(--foreground)" }}>
-            {item.reason || agoLabel(idea.timestamp)}
+            {item.reason || ago}
           </span>
           {replies > 0 && (
             <span className="flex items-center gap-1 text-[11px]" style={{ color: "var(--muted-foreground)" }}>
@@ -155,7 +170,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
           )}
         </div>
         <p className="text-[12px] mb-5" style={{ color: "var(--muted-foreground)" }}>
-          {fullDate(idea.timestamp)}
+          {when}
         </p>
 
         <div className="tt-rewind-note flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 -mr-1 tt-rewind-scroll flex flex-col">
@@ -197,7 +212,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
         </div>
 
         <div className="pt-4 space-y-2">
-          <ReplyBox ideaId={idea.id} onSend={(t) => { onReply(t); setReplies((n) => n + 1); }} />
+          <ReplyBox ideaId={idea.id} onSend={(t) => { onReply(t, idea.id); setReplies((n) => n + 1); }} />
           <Link href={`/ideas/${idea.id}`}
             className="flex items-center justify-center gap-1 text-[11px] min-h-11"
             style={{ color: "var(--muted-foreground)" }}>
@@ -207,7 +222,7 @@ function Slide({ item, onReply }: { item: RewindItem; onReply: (text: string) =>
       </div>
     </section>
   );
-}
+});
 
 const RECENT_KEY = "tt-rewind-recent";
 const RECENT_MAX = 300;
@@ -336,12 +351,19 @@ export function Rewind({
     const el = scrollRef.current;
     if (!el) return;
     const i = Math.round(el.scrollTop / el.clientHeight);
-    if (i !== index) {
-      setIndex(i);
-      haptics.tap();
-    }
+    if (i === index) return; // most scroll events: nothing to do
+    setIndex(i);
+    haptics.tap();
     if (!exhausted && i >= items.length - 3) void load(false, items.map((it) => it.idea.id));
   };
+
+  const onReplyRef = useRef(onReply);
+  useEffect(() => { onReplyRef.current = onReply; }, [onReply]);
+  const replyTo = useCallback((t: string, id: number) => {
+    onReplyRef.current(t, id);
+    haptics.success();
+    toast.success("Reply saved, linked to that note");
+  }, []);
 
   // Touch: hold and drag the reel, let go to move on or back.
   useReelDrag(scrollRef, open, ".tt-rewind-scroll");
@@ -401,7 +423,7 @@ export function Rewind({
       role="dialog" aria-modal="true" aria-label="Rewind">
       {/* Top bar */}
       <div className="tt-header absolute top-0 inset-x-0 z-10 flex items-center justify-between px-4 pointer-events-none"
-        style={{ paddingTop: "max(14px, env(safe-area-inset-top))", paddingBottom: 8 }}>
+        style={{ paddingTop: "max(14px, var(--tt-top-inset))", paddingBottom: 8 }}>
         <div className="pointer-events-auto">
           <h2 className="tt-title inline-block text-[15px] font-bold tracking-tight"
             style={{ background: "linear-gradient(135deg, var(--foreground), var(--foreground))", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
@@ -422,11 +444,7 @@ export function Rewind({
         className="h-full w-full overflow-y-scroll snap-y snap-mandatory overscroll-contain"
         style={{ scrollbarWidth: "none" }}>
         {items.map((item) => (
-          <Slide key={item.idea.id} item={item} onReply={(t) => {
-            onReply(t, item.idea.id);
-            haptics.success();
-            toast.success("Reply saved, linked to that note");
-          }} />
+          <Slide key={item.idea.id} item={item} onReply={replyTo} />
         ))}
         {(loading || items.length === 0) && (
           <section className="h-full snap-start flex items-center justify-center">

@@ -1,0 +1,191 @@
+/* EVA (2026-12-06): a NERV operations console, after Neon Genesis Evangelion.
+   Design tokens, CRT treatment and component patterns (panel headers, vault-card
+   corner brackets, hazard stripes, LED dots, stamp type) adapted from nerv-ui by
+   TheGreatGildo, MIT licence (see public/themes/LICENSES.md).
+   Type: the show's own face is Matisse EB (Fontworks), which may not be
+   redistributed, so titles use nerv-ui's stand-in, Noto Serif Display Black,
+   mechanically compressed with scaleX the way the show squeezes Matisse.
+   HUD labels use Helvetica caps as the show does (an Apple system font, named,
+   not shipped); data uses JetBrains Mono; stamps use Saira Extra Condensed.
+   Japanese labels name the system Mincho fonts, so nothing is downloaded for them.
+   Colours (reworked 2026-12-06, away from the console orange): Unit-01's
+   violet and acid green, the red of the "EMERGENCY" / "REFUSED" alert screens,
+   white-on-black title cards, and a faint hexagon AT-field grid. Green is what
+   is live or selected, violet is structure, red is alerts only. No NERV logo or other show artwork is used. */
+@font-face{font-family:NotoSerifDisplay;src:url(/themes/fonts/notoserifdisplay-900.woff2) format("woff2");font-weight:700 900;font-display:swap}
+@font-face{font-family:SairaXC;src:url(/themes/fonts/sairaxc-700.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:JetBrains;src:url(/themes/fonts/jetbrains-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:JetBrains;src:url(/themes/fonts/jetbrains-700.woff2) format("woff2");font-weight:500 900;font-display:swap}
+
+:root[data-theme="eva"] {
+  --background: #07050c;
+  --foreground: #ece8f2;
+  --card: #120c1c;
+  --card-foreground: #ece8f2;
+  --popover: #120c1c;
+  --popover-foreground: #ece8f2;
+  --primary: #9cff3c;
+  --primary-foreground: #000000;
+  --secondary: #1a1228;
+  --secondary-foreground: #ece8f2;
+  --muted: #1a1228;
+  --muted-foreground: #a99bbd;
+  --accent: #1a1228;
+  --accent-foreground: #9cff3c;
+  --destructive: #e8202a;
+  --border: #3a2856;
+  --input: #3a2856;
+  --ring: #9cff3c;
+  --radius: 0rem;
+  --eva-orange: #9cff3c; /* name kept; now Unit-01 green */
+  --eva-orange-dim: #6b3fa0; /* now Unit-01 violet */
+  --eva-green: #9cff3c;
+  --eva-cyan: #8b5cf6;
+  --eva-red: #e8202a;
+  --eva-violet: #6b3fa0;
+  --eva-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97'%3E%3Cpath d='M28 0 56 16v32L28 64 0 48V16zM28 64v33M0 48l-28 16M56 48l28 16' fill='none' stroke='%236b3fa0' stroke-opacity='.16' stroke-width='1'/%3E%3C/svg%3E");
+  --eva-hud: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --eva-mincho: "Hiragino Mincho ProN", "YuMincho", "Noto Serif JP", serif;
+  --tt-tile-radius: 0px;
+}
+
+/* Type: data in mono, titles in compressed black serif */
+:root[data-theme="eva"] body, :root[data-theme="eva"] button, :root[data-theme="eva"] input,
+:root[data-theme="eva"] textarea, :root[data-theme="eva"] [role=dialog] {
+  font-family: JetBrains, ui-monospace, monospace !important;
+}
+:root[data-theme="eva"] .tt-title {
+  background: none !important; -webkit-text-fill-color: #f4f1f8 !important;
+  font-family: NotoSerifDisplay, "Times New Roman", serif !important; font-weight: 900 !important;
+  text-transform: uppercase; letter-spacing: .02em;
+  transform: scaleX(.82); transform-origin: left center;
+  text-shadow: none;
+}
+/* A Mincho subtitle beside the title, as on the show's title cards */
+:root[data-theme="eva"] header .tt-title::after {
+  content: "思考戦車"; margin-left: .45em; font-family: var(--eva-mincho); font-weight: 800;
+  font-size: .55em; letter-spacing: .1em; -webkit-text-fill-color: var(--eva-red); text-shadow: none; vertical-align: .35em;
+}
+:root[data-theme="eva"] :is(h1, h2, [data-slot="dialog-title"], [data-slot="drawer-title"]) {
+  font-family: NotoSerifDisplay, "Times New Roman", serif !important; font-weight: 900 !important;
+  color: #f4f1f8; text-transform: uppercase; letter-spacing: .03em;
+}
+
+/* CRT: 4% scanlines and an edge vignette (nerv-ui crt-effects). The flicker and
+   moving scan line are left out: they cost battery and fight long reading. */
+:root[data-theme="eva"] body { background: var(--eva-hex) 0 0 / 56px 97px, radial-gradient(120% 80% at 50% 0%, #1a0f2e, #07050c 60%) !important; background-attachment: fixed !important; }
+:root[data-theme="eva"] body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 200;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, .04) 2px 4px),
+    radial-gradient(ellipse 75% 75% at center, transparent 55%, rgba(0, 0, 0, .4) 100%);
+}
+
+/* Header: void, ruled off in dim orange like the console nav */
+:root[data-theme="eva"] header.tt-header {
+  background: #07050c !important; border-bottom: 2px solid var(--eva-violet) !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* Panels: square, faint steel frame, orange corner brackets (vault-card) */
+:root[data-theme="eva"] :is(.tt-card, .tt-panel, .tt-rewind-note, .tt-capture-input) {
+  background: #120c1c !important; border: 1px solid #2c1f44 !important;
+  border-radius: 0 !important; box-shadow: none !important;
+}
+:root[data-theme="eva"] .tt-card { position: relative; }
+:root[data-theme="eva"] .tt-card::before {
+  content: ""; position: absolute; inset: -1px; pointer-events: none; opacity: 1 !important;
+  background:
+    linear-gradient(var(--eva-orange), var(--eva-orange)) top left / 14px 2px no-repeat,
+    linear-gradient(var(--eva-orange), var(--eva-orange)) top left / 2px 14px no-repeat,
+    linear-gradient(var(--eva-orange-dim), var(--eva-orange-dim)) bottom right / 14px 2px no-repeat,
+    linear-gradient(var(--eva-orange-dim), var(--eva-orange-dim)) bottom right / 2px 14px no-repeat !important;
+}
+:root[data-theme="eva"] .tt-card:active { border-color: var(--eva-orange-dim) !important; background: #170f24 !important; }
+/* Small print on a note (time, place) reads as a data line: green, tabular */
+:root[data-theme="eva"] .tt-card [class*="text-xs"] { color: var(--eva-green) !important; font-variant-numeric: tabular-nums; }
+:root[data-theme="eva"] .tt-rewind-note { padding: 4px 16px; margin-right: 0; border-left: 3px solid var(--eva-orange) !important; }
+:root[data-theme="eva"] .tt-capture-input:focus { border-color: var(--eva-orange) !important; }
+
+/* Banner and prompt: an orange alert block with a hazard stripe and stamp type */
+:root[data-theme="eva"] :is(.tt-banner, .tt-prompt) {
+  background:
+    repeating-linear-gradient(-45deg, #07050c 0 8px, var(--eva-red) 8px 16px) top / 100% 6px no-repeat,
+    linear-gradient(90deg, rgba(0, 0, 0, .25), transparent 40%),
+    #c4141d !important;
+  color: #fff !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; padding-top: 6px;
+}
+:root[data-theme="eva"] :is(.tt-banner, .tt-prompt) :is(span, p, svg, *) { color: #fff !important; }
+:root[data-theme="eva"] .tt-banner span:first-of-type {
+  font-family: SairaXC, Impact, sans-serif !important; font-weight: 800; text-transform: uppercase; letter-spacing: .08em;
+}
+
+/* Segmented controls: recessed track, orange selection */
+:root[data-theme="eva"] .tt-well {
+  background: #07050c !important; border: 1px solid #2c1f44 !important; border-radius: 0 !important; box-shadow: none !important;
+}
+:root[data-theme="eva"] .tt-well button { border-radius: 0 !important; font-family: var(--eva-hud) !important; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; }
+:root[data-theme="eva"] .tt-thumb { background: var(--eva-orange) !important; color: #000 !important; border-radius: 0 !important; }
+
+/* Buttons */
+:root[data-theme="eva"] :is(.tt-key, .tt-tool) {
+  background: #120c1c !important; background-image: none !important; color: var(--eva-green) !important;
+  border: 1px solid var(--eva-violet) !important; border-radius: 0 !important; box-shadow: none !important;
+}
+:root[data-theme="eva"] :is(.tt-key, .tt-tool) :is(svg, span) { color: var(--eva-orange) !important; }
+:root[data-theme="eva"] :is(.tt-key, .tt-tool):active { background: rgba(156, 255, 60, .12) !important; }
+:root[data-theme="eva"] .tt-primary {
+  background: var(--eva-orange) !important; color: #000 !important; border: 0 !important; border-radius: 0 !important;
+  font-family: SairaXC, Impact, sans-serif !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .12em; font-size: 1.05em;
+}
+:root[data-theme="eva"] .tt-primary:disabled { background: #1a1228 !important; color: #a99bbd !important; }
+:root[data-theme="eva"] .tt-fab svg { color: var(--eva-green) !important; }
+:root[data-theme="eva"] .tt-fab {
+  background: var(--eva-violet) !important; color: var(--eva-green) !important; border: 0 !important; border-radius: 0 !important;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  box-shadow: 0 0 0 1px #000, 0 0 0 2px var(--eva-orange-dim), 0 0 14px rgba(156, 255, 60, .35) !important;
+}
+
+/* Tags: green data readouts with an LED dot */
+:root[data-theme="eva"] .tt-chip {
+  border: 1px solid #5c9e22 !important; border-radius: 0 !important; color: var(--eva-green) !important; background: #07050c !important;
+  font-family: var(--eva-hud) !important; text-transform: uppercase; letter-spacing: .08em; font-weight: 700;
+}
+:root[data-theme="eva"] .tt-chip::before {
+  content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 6px; vertical-align: middle;
+  background: var(--eva-green); box-shadow: 0 0 4px var(--eva-green);
+}
+:root[data-theme="eva"] .tt-chip[aria-pressed="true"] { background: var(--eva-green) !important; color: #000 !important; }
+:root[data-theme="eva"] .tt-chip[aria-pressed="true"]::before { background: #000; box-shadow: none; }
+
+/* Tab bar and music player: a console status bar */
+:root[data-theme="eva"] .tt-glass {
+  background: #0d0816 !important; border: 1px solid var(--eva-violet) !important; border-radius: 0 !important;
+  box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-theme="eva"] .tt-tab-pill { background-color: var(--eva-orange) !important; border-radius: 0 !important; }
+:root[data-theme="eva"] nav span { font-family: var(--eva-hud) !important; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+:root[data-theme="eva"] nav [aria-current="page"] :is(svg, span) { color: #000 !important; }
+
+/* Sheets, dialogs, toasts */
+:root[data-theme="eva"] :is(.tt-sheet, [data-slot="drawer-content"]) {
+  background: #0d0816 !important; border: 0 !important; border-top: 2px solid var(--eva-violet) !important; border-radius: 0 !important;
+}
+:root[data-theme="eva"] [data-slot="dialog-content"] {
+  background: #0d0816 !important; border: 1px solid var(--eva-violet) !important; border-radius: 0 !important;
+}
+:root[data-theme="eva"] .tt-sheet-handle div { background: var(--eva-orange) !important; border-radius: 0 !important; height: 3px; }
+:root[data-theme="eva"] [data-slot="input"] { border-radius: 0 !important; border-color: #3a2856 !important; background: #07050c !important; }
+:root[data-theme="eva"] [data-sonner-toast] {
+  background: #07050c !important; color: var(--eva-green) !important; border: 1px solid #5c9e22 !important; border-radius: 0 !important;
+  font-family: JetBrains, ui-monospace, monospace !important;
+}
+:root[data-theme="eva"] [data-sonner-toast][data-type="error"] { color: var(--eva-red) !important; border-color: var(--eva-red) !important; }
+
+/* Focus stays visible: cyan, the structure colour */
+:root[data-theme="eva"] :where(button, a, [role="button"], textarea, input):focus-visible {
+  outline: 1px solid var(--eva-cyan) !important; outline-offset: 2px;
+}
+
+/* Library icon tiles: square, with a cyan wireframe edge */
+:root[data-theme="eva"] .tt-tile { box-shadow: 0 0 0 1px rgba(139, 92, 246, .5); }

@@ -29,7 +29,10 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    return [
+      { source: "/:path*", headers: SECURITY_HEADERS },
+      { source: "/admin", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
+    ];
   },
   allowedDevOrigins: ["100.124.163.12"],
   devIndicators: false,

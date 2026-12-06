@@ -125,7 +125,16 @@ export type ThemeName =
   | "retroism-dark"
   | "aero"
   | "aero-pool"
-  | "balatro";
+  | "balatro"
+  | "brutalist"
+  | "neumorphic"
+  | "neumorphic-dark"
+  | "eva"
+  | "psychedelia"
+  | "cassette"
+  | "industrial"
+  | "odyssey"
+  | "te";
 
 export interface Mood {
   id: number;

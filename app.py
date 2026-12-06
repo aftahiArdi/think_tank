@@ -13,6 +13,7 @@ from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from create_users import DEFAULT_CATEGORIES
+import operations
 import shared_state
 import stickers
 from locks import file_lock
@@ -383,6 +384,7 @@ def init_db():
     ''')
 
     stickers.ensure_schema(cursor)
+    operations.ensure_youtube_schema(cursor)
 
     # NOTE: Default category seeding removed — handled per-user by create_users.py
 
@@ -417,7 +419,10 @@ def get_user_id():
     cursor.execute('SELECT id FROM users WHERE username = ?', (username,))
     row = cursor.fetchone()
     conn.close()
-    return row[0] if row else None
+    if row is not None:
+        g.operations_actor = row[0]
+        return row[0]
+    return None
 
 
 # --- Internal key gate ---
@@ -456,6 +461,9 @@ def _require_internal_key():
     if (request.method, request.path) in _OPEN_ENDPOINTS or _has_internal_key():
         return None
     return jsonify({'error': 'Unauthorized'}), 401
+
+
+operations.register(app, DB_PATH, INTERNAL_API_KEY, _has_internal_key)
 
 
 def _category_belongs_to(cursor, user_id: int, category_id) -> bool:
@@ -2957,10 +2965,12 @@ def delete_idea(idea_id):
         conn.commit()
         conn.close()
 
+        from music import _cover_path  # music imports app, so not at module level
         for filename in media_files:
-            filepath = os.path.join('uploads', filename)
-            if os.path.exists(filepath):
-                os.remove(filepath)
+            # A downloaded song also has a cover image beside it.
+            for filepath in (os.path.join('uploads', filename), _cover_path(filename)):
+                if os.path.exists(filepath):
+                    os.remove(filepath)
 
         return jsonify({'message': 'Idea deleted.'}), 200
     except Exception as e:
@@ -3078,6 +3088,7 @@ def upload_file():
 
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         file.save(filepath)
+        uploaded_bytes = os.path.getsize(filepath)
 
         if content_type == 'image/heic' and HEIC_SUPPORTED:
             jpeg_filename = os.path.splitext(stored_filename)[0] + '.jpg'
@@ -3133,6 +3144,7 @@ def upload_file():
         if media_type in ('image', 'sketch'):
             warm_thumbs(stored_filename)
 
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({
             'id': media_id,
             'filename': stored_filename,
@@ -3214,6 +3226,36 @@ def serve_upload(filename):
 # full-resolution phone photos (~650 KB avg). Serve resized WebP copies instead,
 # generated once and cached on disk next to the originals.
 THUMB_WIDTHS = (240, 1080)
+# Avatars show at 30-40px. Store them at most this big on the long side, so a
+# phone never decodes a full-size photo for every post on the Feed.
+AVATAR_MAX_PX = 384
+
+
+def _shrink_avatar(path):
+    """Resize an avatar in place if it is larger than AVATAR_MAX_PX, keeping its
+    format (the stored name, user.ext, depends on it)."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        if max(im.size) <= AVATAR_MAX_PX:
+            return
+        fmt = im.format or 'JPEG'
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((AVATAR_MAX_PX, AVATAR_MAX_PX), Image.LANCZOS)
+        if fmt == 'JPEG' and im.mode not in ('RGB', 'L'):
+            im = im.convert('RGB')
+        im.save(path, fmt, **({'quality': 85} if fmt in ('JPEG', 'WEBP') else {'optimize': True}))
+
+
+def _avatar_url(filename):
+    """Avatar link with a version, so a changed or shrunk avatar is fetched again
+    instead of a phone keeping its cached copy."""
+    if not filename:
+        return None
+    try:
+        v = int(os.path.getmtime(os.path.join('uploads', 'avatars', filename)))
+    except OSError:
+        v = 0
+    return f"/api/flask/uploads/avatars/{filename}?v={v}"
 THUMB_DIR = os.path.join('uploads', '.thumbs')
 _THUMB_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
 _thumb_lock = threading.Lock()
@@ -3302,7 +3344,7 @@ def get_leaderboard():
     conn = get_conn()
     try:
         people = {
-            row[0]: {'username': row[1], 'avatar_url': f'/api/flask/uploads/avatars/{row[2]}' if row[2] else None,
+            row[0]: {'username': row[1], 'avatar_url': _avatar_url(row[2]),
                      'words': 0, 'notes': 0, 'is_me': row[0] == user_id}
             for row in conn.execute(
                 f'''SELECT u.id, u.username, u.avatar_filename FROM users u
@@ -3370,9 +3412,7 @@ def get_feed():
 
         posts = []
         for row in rows:
-            avatar_url = None
-            if row['avatar_filename']:
-                avatar_url = f"/api/flask/uploads/avatars/{row['avatar_filename']}"
+            avatar_url = _avatar_url(row['avatar_filename'])
             posts.append({
                 'id': row['id'],
                 'idea_id': row['idea_id'],
@@ -3488,9 +3528,7 @@ def get_feed_idea(idea_id):
             'url': f"/api/flask/uploads/{m['filename']}"
         } for m in cursor.fetchall()]
 
-        avatar_url = None
-        if row['avatar_filename']:
-            avatar_url = f"/api/flask/uploads/avatars/{row['avatar_filename']}"
+        avatar_url = _avatar_url(row['avatar_filename'])
 
         conn.close()
         return jsonify({
@@ -3602,9 +3640,7 @@ def get_starred_feed_posts():
 
         posts = []
         for row in rows:
-            avatar_url = None
-            if row['avatar_filename']:
-                avatar_url = f"/api/flask/uploads/avatars/{row['avatar_filename']}"
+            avatar_url = _avatar_url(row['avatar_filename'])
             posts.append({
                 'id': row['id'],
                 'idea_id': row['idea_id'],
@@ -3638,9 +3674,7 @@ def get_profile():
         conn.close()
         if not row:
             return jsonify({'error': 'User not found'}), 404
-        avatar_url = None
-        if row['avatar_filename']:
-            avatar_url = f"/api/flask/uploads/avatars/{row['avatar_filename']}"
+        avatar_url = _avatar_url(row['avatar_filename'])
         return jsonify({'username': row['username'], 'avatar_url': avatar_url}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -3678,18 +3712,24 @@ def upload_avatar():
             raw = filepath + '.heic'
             file.save(raw)
             try:
+                uploaded_bytes = os.path.getsize(raw)
                 convert_heic_to_jpeg(raw, filepath)
             finally:
                 os.remove(raw)
         else:
             file.save(filepath)
+            uploaded_bytes = os.path.getsize(filepath)
+        try:
+            _shrink_avatar(filepath)
+        except Exception:
+            app.logger.exception('avatar resize failed; keeping the original')
         conn = get_conn()
         cursor = conn.cursor()
         cursor.execute('UPDATE users SET avatar_filename = ? WHERE id = ?', (filename, user_id))
         conn.commit()
         conn.close()
-        import time
-        avatar_url = f"/api/flask/uploads/avatars/{filename}?v={int(time.time())}"
+        avatar_url = _avatar_url(filename)
+        g.uploaded_file_bytes = uploaded_bytes
         return jsonify({'avatar_url': avatar_url}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -4037,6 +4077,8 @@ def set_idea_tags(idea_id):
 from music import bp as _music_bp  # noqa: E402
 app.register_blueprint(_music_bp)
 app.register_blueprint(stickers.bp)
+from previews import bp as _previews_bp  # noqa: E402
+app.register_blueprint(_previews_bp)
 
 # The Library tab (library.py).
 from library import bp as _library_bp  # noqa: E402

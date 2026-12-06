@@ -4,6 +4,14 @@
 @import "./themes.css";
 @import "./themes-diinki.css";
 @import "./themes-artists.css";
+@import "./themes-brutalist.css";
+@import "./themes-neumorphic.css";
+@import "./themes-eva.css";
+@import "./themes-psychedelia.css";
+@import "./themes-cassette.css";
+@import "./themes-industrial.css";
+@import "./themes-odyssey.css";
+@import "./themes-te.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -520,10 +528,22 @@ html.tt-no-intro #tt-intro { display: none; }
 /* The tab bar keeps its original 9px: larger labels push it off narrow phones. */
 nav .text-\[9px\] { font-size: 9px; }
 
-/* Installed on an iPhone: a solid header with no blur, so iOS extends its colour
-   into the status bar instead of hazing the top of the screen. */
-html.tt-ios-app { --tt-header-bg: var(--background); }
-html.tt-ios-app .tt-header { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+:root { --tt-top-inset: env(safe-area-inset-top, 0px); }
+
+header.tt-header {
+  padding-top: calc(var(--tt-top-inset) * 0.68 + 12px);
+}
+
+/* The iOS Home Screen status-bar blur can extend below the reported safe area. */
+html.tt-ios-app {
+  --tt-top-inset: calc(env(safe-area-inset-top, 0px) + 28px);
+  --tt-header-bg: var(--background);
+}
+html.tt-ios-app:root header.tt-header {
+  padding-top: var(--tt-top-inset);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
 
 /* A bottom sheet that slides up from the edge and back down, with its dimmer. */
 .tt-rise { animation: tt-rise 0.38s cubic-bezier(0.32, 0.72, 0, 1) backwards; }
