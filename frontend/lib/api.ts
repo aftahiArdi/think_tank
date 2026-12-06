@@ -637,3 +637,27 @@ export async function saveNoteStickers(ideaId: number, stickers: import("./stick
   });
   return handleResponse<{ message: string }>(res);
 }
+
+// --- Public links (public_links.py) ---
+export type PublicLink = { token: string; path: string; created_at: string; views: number; include_thread: boolean };
+export type PublicLinkState = { allowed: boolean; has_thread: boolean; link: PublicLink | null };
+
+export async function fetchPublicLink(ideaId: number) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/public-link`);
+  return handleResponse<PublicLinkState>(res);
+}
+
+/** Creates the note's link (or returns the existing one); include_thread changes it. */
+export async function createPublicLink(ideaId: number, includeThread?: boolean) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/public-link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(includeThread === undefined ? {} : { include_thread: includeThread }),
+  });
+  return handleResponse<PublicLinkState>(res);
+}
+
+export async function revokePublicLink(ideaId: number) {
+  const res = await fetch(`${API_BASE}/ideas/${ideaId}/public-link`, { method: "DELETE" });
+  return handleResponse<PublicLinkState>(res);
+}

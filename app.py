@@ -4093,6 +4093,8 @@ app.register_blueprint(_music_bp)
 app.register_blueprint(stickers.bp)
 from previews import bp as _previews_bp  # noqa: E402
 app.register_blueprint(_previews_bp)
+from public_links import bp as _public_links_bp  # noqa: E402
+app.register_blueprint(_public_links_bp)
 
 # The Library tab (library.py).
 from library import bp as _library_bp  # noqa: E402

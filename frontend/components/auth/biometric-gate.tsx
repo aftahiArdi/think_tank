@@ -17,6 +17,7 @@ export function lockPending(): boolean {
 function computeInitialState(pathname: string): "locked" | "unlocked" {
   if (typeof window === "undefined") return "unlocked";
   if (pathname === "/login" || pathname === "/install" || pathname === "/about" || pathname === "/about/prompts") return "unlocked";
+  if (pathname.startsWith("/s/")) return "unlocked"; // public note links
   if (!isBiometricEnabled()) return "unlocked";
   if (sessionStorage.getItem(SESSION_KEY) === "1") return "unlocked";
   return "locked";

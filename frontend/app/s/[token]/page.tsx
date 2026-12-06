@@ -1,0 +1,144 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { Download, FileText, Mic, Music } from "lucide-react";
+import { loadPublicNote, type PublicMedia } from "@/lib/public-note";
+
+// A note shared by public link. Read-only, no sign-in. Shows only what
+// public_links.py returns: text, attachments and (if the owner chose) the
+// thread. Never the author, their location, or anything else in the app.
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  // Generic on purpose: a link preview in a chat app shouldn't show the note.
+  title: "A note from Think Tank",
+  description: "Shared from Think Tank",
+  robots: { index: false, follow: false, nocache: true },
+  referrer: "no-referrer",
+};
+
+const when = new Intl.DateTimeFormat("en-CA", {
+  weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+  timeZone: "UTC",
+});
+
+// Note timestamps are Vancouver wall-clock time without a zone; show them as written.
+function written(stamp: string) {
+  const d = new Date(stamp.replace(" ", "T") + "Z");
+  return Number.isNaN(d.getTime()) ? stamp : when.format(d);
+}
+
+const URL_RE = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
+
+/** Text with http(s) links made clickable. React escapes everything else. */
+function Linked({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    const i = m.index ?? 0;
+    if (i > last) parts.push(text.slice(last, i));
+    parts.push(
+      <a key={i} href={m[0]} target="_blank" rel="noopener noreferrer nofollow ugc"
+        className="underline underline-offset-2 break-all">{m[0]}</a>,
+    );
+    last = i + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return <>{parts}</>;
+}
+
+function size(n: number | null) {
+  if (!n) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let u = 0, v = n;
+  while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+  return `${v.toFixed(u ? 1 : 0)} ${units[u]}`;
+}
+
+function Attachment({ token, m }: { token: string; m: PublicMedia }) {
+  const src = `/s/${token}/m/${m.id}`;
+  const box = "rounded-2xl border border-border bg-card overflow-hidden";
+  if (m.kind === "image") {
+    return (
+      <a href={src} target="_blank" rel="noopener noreferrer" className={box + " block"}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`${src}?w=1080`} alt="" loading="lazy" className="w-full h-auto block" />
+      </a>
+    );
+  }
+  if (m.kind === "video") {
+    return <video src={src} controls playsInline preload="metadata" className={box + " w-full block bg-black"} />;
+  }
+  if (m.kind === "song" || m.kind === "voice") {
+    return (
+      <div className={box + " p-3"}>
+        <div className="flex items-center gap-3 mb-2">
+          {m.kind === "song" && m.cover ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/s/${token}/c/${m.id}`} alt="" className="size-12 rounded-lg object-cover" />
+          ) : (
+            <div className="size-12 rounded-lg flex items-center justify-center bg-muted text-muted-foreground">
+              {m.kind === "song" ? <Music size={20} /> : <Mic size={20} />}
+            </div>
+          )}
+          <div className="min-w-0">
+            <p className="font-medium truncate">{m.kind === "song" ? m.title : "Voice memo"}</p>
+            {m.kind === "song" && m.artist && <p className="text-sm text-muted-foreground truncate">{m.artist}</p>}
+          </div>
+        </div>
+        <audio src={src} controls preload="metadata" className="w-full" />
+      </div>
+    );
+  }
+  return (
+    <a href={src} download={m.name} className={box + " flex items-center gap-3 p-3 hover:bg-muted"}>
+      <FileText size={20} className="shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{m.name}</span>
+        <span className="block text-xs text-muted-foreground">{size(m.size)}</span>
+      </span>
+      <Download size={18} className="shrink-0 text-muted-foreground" />
+    </a>
+  );
+}
+
+export default async function PublicNotePage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const note = await loadPublicNote(token);
+  if (!note) notFound();
+
+  return (
+    <main className="mx-auto min-h-screen max-w-xl px-4 pb-16"
+      style={{ paddingTop: "calc(env(safe-area-inset-top) + 28px)" }}>
+      <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Shared from Think Tank</p>
+      <p className="mt-1 text-sm text-muted-foreground">{written(note.timestamp)}</p>
+
+      {note.content && (
+        <article className="mt-5 whitespace-pre-wrap break-words text-[17px] leading-relaxed">
+          <Linked text={note.content} />
+        </article>
+      )}
+
+      {note.media.length > 0 && (
+        <div className="mt-6 space-y-3">
+          {note.media.map((m) => <Attachment key={m.id} token={token} m={m} />)}
+        </div>
+      )}
+
+      {note.thread.length > 0 && (
+        <section aria-label="Thread" className="mt-8">
+          <h2 className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Thread</h2>
+          <ol className="mt-3 space-y-3">
+            {note.thread.map((t, i) => (
+              <li key={i} className="border-l-2 border-border pl-3"
+                style={{ marginLeft: `${Math.min(t.depth - 1, 4) * 14}px` }}>
+                <p className="text-xs text-muted-foreground">{written(t.timestamp)}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words"><Linked text={t.content} /></p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </main>
+  );
+}

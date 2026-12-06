@@ -6,7 +6,8 @@ import { goBack } from "@/lib/go-back";
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
-import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin, Sticker } from "lucide-react";
+import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin, Sticker, Link2 } from "lucide-react";
+import { PublicLinkDialog } from "@/components/ideas/public-link-dialog";
 import { fetchIdea, deleteIdea, starIdea, shareIdea, unshareIdea, setIdeaTags } from "@/lib/api";
 import { TagChips } from "@/components/tags/tag-chips";
 import { ShareConfirmSheet } from "@/components/feed/share-confirm-sheet";
@@ -83,6 +84,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [starring, setStarring] = useState(false);
@@ -193,6 +195,16 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
 
         {idea && (
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setLinkOpen(true)}
+              aria-label="Public link"
+              title="Public link"
+              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--muted-foreground)" }}
+            >
+              <Link2 size={15} />
+            </button>
+            <PublicLinkDialog ideaId={idea.id} open={linkOpen} onOpenChange={setLinkOpen} />
             <button
               onClick={() => setStickering((v) => !v)}
               aria-label="Stickers"
