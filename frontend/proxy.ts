@@ -9,8 +9,33 @@ import {
   verifyToken,
 } from "@/lib/auth-token";
 
+// Files are forwarded straight to Flask with a rewrite instead of through the
+// /api/flask route: a route handler's response loses its Content-Length in this
+// Next version, and iPhone Safari won't play audio without it.
+function backend(path: string, headers: Headers) {
+  headers.delete("x-internal-key");
+  headers.delete("x-think-tank-user");
+  headers.delete("x-think-tank-public");
+  headers.delete("authorization");
+  headers.set("x-internal-key", process.env.INTERNAL_API_KEY || "");
+  const base = process.env.API_URL || "http://localhost:6000";
+  return { url: new URL(path, base), headers };
+}
+
+const PUBLIC_FILE = /^\/s\/([A-Za-z0-9_-]{22})\/([mcd])\/(\d{1,4})$/;
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  const shared = request.method === "GET" || request.method === "HEAD" ? PUBLIC_FILE.exec(pathname) : null;
+  if (shared) {
+    const what = { m: "media", c: "cover", d: "mp3" }[shared[2] as "m" | "c" | "d"];
+    const w = request.nextUrl.searchParams.get("w");
+    const query = what === "media" && (w === "240" || w === "1080") ? `?w=${w}` : "";
+    const { url, headers } = backend(`/public/${shared[1]}/${what}/${Number(shared[3])}${query}`, new Headers(request.headers));
+    headers.set("x-think-tank-public", "1");
+    return NextResponse.rewrite(url, { request: { headers } });
+  }
 
   if (
     captureAuthorization(request, pathname) ||
@@ -43,6 +68,19 @@ export async function proxy(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  if ((request.method === "GET" || request.method === "HEAD") && pathname.startsWith("/api/flask/uploads/")
+      && !request.nextUrl.search) {
+    const { url, headers } = backend(pathname.replace(/^\/api\/flask/, ""), new Headers(request.headers));
+    headers.set("x-think-tank-user", verified.username);
+    const rewritten = NextResponse.rewrite(url, { request: { headers } });
+    if (verified.needsUpgrade) {
+      const isHttps = requestIsHttps(request.headers, request.nextUrl);
+      rewritten.cookies.set(AUTH_COOKIE, await issueToken(verified.username), cookieOptions(isHttps, true));
+      rewritten.cookies.set(USER_COOKIE, verified.username, cookieOptions(isHttps, false));
+    }
+    return rewritten;
   }
 
   // Inject username into request headers — readable by /api/flask/[...path]/route.ts.
