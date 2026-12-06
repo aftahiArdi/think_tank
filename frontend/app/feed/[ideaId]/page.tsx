@@ -1,7 +1,8 @@
 "use client";
+import { trackView } from "@/lib/track-view";
 
 import { goBack } from "@/lib/go-back";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { mutate as globalMutate } from "swr";
@@ -22,6 +23,7 @@ import { StickerBoard } from "@/components/stickers/sticker-board";
 export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: string }> }) {
   const { ideaId } = use(params);
   const id = Number(ideaId);
+  useEffect(() => { trackView("post"); }, [id]);
   const router = useRouter();
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [starredOverride, setStarredOverride] = useState<boolean | null>(null);

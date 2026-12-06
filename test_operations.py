@@ -113,3 +113,54 @@ def test_publications_backfill_and_count_one_share_per_idea_per_day():
         assert db.execute(
             "SELECT day, COUNT(*) FROM ops_idea_publications GROUP BY day ORDER BY day"
         ).fetchall() == [("2026-12-05", 1), ("2026-12-06", 1)]
+
+
+def test_screen_views_and_activity_are_counted_without_identities(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("THINK_TANK_ADMINS", "synthetic-admin")
+    db = tmp_path / "fixture.sqlite3"
+    now = operations.datetime.now(operations.TZ)
+    stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, created_at TEXT)")
+        conn.execute("INSERT INTO users VALUES (101, ?)", (stamp,))
+        conn.execute("CREATE TABLE ideas (id INTEGER PRIMARY KEY, user_id INTEGER, timestamp TEXT, "
+                     "parent_id INTEGER, in_thread INTEGER DEFAULT 0, content TEXT)")
+        conn.executemany("INSERT INTO ideas (user_id, timestamp, parent_id, in_thread, content) VALUES (?, ?, ?, ?, ?)", [
+            (101, stamp, None, 0, "secret note text"), (101, stamp, 1, 1, "secret reply"), (101, stamp, 1, 0, "past reply")])
+        conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, shared_at TEXT)")
+        operations.ensure_publication_schema(conn.cursor())
+        conn.execute("INSERT INTO shared_feed VALUES (1, ?)", (stamp,))
+        operations.ensure_youtube_schema(conn.cursor())
+    (tmp_path / "uploads").mkdir()
+
+    app = Flask(__name__)
+    valid = {"X-Internal-Key": "synthetic-key"}
+    has_key = lambda: request.headers.get("X-Internal-Key") == "synthetic-key"
+    def current_user():
+        if not has_key():
+            return None
+        g.operations_actor = 101
+        return 101
+    operations.register(app, db, "synthetic-key", has_key, current_user=current_user)
+    client = app.test_client()
+
+    assert client.post("/ops/view", json={"screen": "feed"}).status_code == 401
+    assert client.post("/ops/view", json={"screen": "<script>"}, headers=valid).status_code == 400
+    for screen in ("feed", "feed", "rewind"):
+        assert client.post("/ops/view", json={"screen": screen}, headers=valid).status_code == 204
+
+    data = client.get("/_ops/summary", headers={**valid, "X-Think-Tank-Ops": "1"}).json
+    today = data["days"][0]
+    assert len(data["days"]) == operations.HISTORY_DAYS
+    assert today["views"] == 3 and today["active_users"] == 1
+    assert today["activity"]["notes"] == 1
+    assert today["activity"]["threadReplies"] == 1 and today["activity"]["rewindReplies"] == 1
+    assert today["activity"]["published"] == 1 and today["activity"]["signups"] == 1
+    assert {s["screen"]: s["week"] for s in data["screens"]} == {"feed": 2, "rewind": 1}
+    hour = data["hours"][now.hour]
+    assert (hour["views"], hour["active_users"], hour["activity"]) == (3, 1, 5)
+    assert sum(c["value"] for c in data["writingHeatmap"]) == 4  # sign-ups aren't "activity"
+    assert data["usageHeatmap"] == [{"weekday": (now.weekday() + 1) % 7, "hour": now.hour, "value": 1, "views": 3}]
+    body = client.get("/_ops/summary", headers={**valid, "X-Think-Tank-Ops": "1"}).get_data(as_text=True)
+    assert "secret" not in body and "101" not in body

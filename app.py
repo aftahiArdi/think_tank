@@ -469,7 +469,7 @@ def _require_internal_key():
     return jsonify({'error': 'Unauthorized'}), 401
 
 
-operations.register(app, DB_PATH, INTERNAL_API_KEY, _has_internal_key)
+operations.register(app, DB_PATH, INTERNAL_API_KEY, _has_internal_key, current_user=get_user_id)
 
 
 def _category_belongs_to(cursor, user_id: int, category_id) -> bool:

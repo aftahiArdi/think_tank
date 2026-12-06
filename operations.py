@@ -4,7 +4,7 @@ import os
 import shutil
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -25,6 +25,25 @@ CREATE TABLE IF NOT EXISTS daily_visitors (
     day TEXT NOT NULL,
     fingerprint BLOB NOT NULL,
     PRIMARY KEY (day, fingerprint)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS hourly (
+    day TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    active_users INTEGER NOT NULL DEFAULT 0,
+    views INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, hour)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS hourly_visitors (
+    day TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    fingerprint BLOB NOT NULL,
+    PRIMARY KEY (day, hour, fingerprint)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS screen_views (
+    day TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    views INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, screen)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS error_buckets (
     hour TEXT NOT NULL,
@@ -48,6 +67,13 @@ def _error_area(rule):
     if rule.startswith(("/music", "/library", "/links")):
         return "Library"
     return "API"
+
+
+# Screens the app reports when opened (POST /ops/view). Anything else is refused,
+# so the table can't fill with arbitrary text.
+SCREENS = ("ideas", "search", "feed", "library", "rewind", "stats", "note", "post", "day", "wrapped")
+HISTORY_DAYS = 30
+HEATMAP_DAYS = 28
 
 
 def _utc_hour(value):
@@ -124,6 +150,68 @@ def ensure_publication_schema(cursor):
         ''')
 
 
+# Every kind of activity, each as a query for its Vancouver-time timestamps.
+# Only counts leave this module; no account, note or text is ever returned.
+ACTIVITY = (
+    ("notes", "Notes", "SELECT timestamp AS t FROM ideas WHERE in_thread = 0 AND parent_id IS NULL"),
+    ("threadReplies", "Thread replies", "SELECT timestamp AS t FROM ideas WHERE in_thread = 1"),
+    ("rewindReplies", "Replies to past notes", "SELECT timestamp AS t FROM ideas WHERE in_thread = 0 AND parent_id IS NOT NULL"),
+    ("published", "Shared to feed", "SELECT shared_at AS t FROM shared_feed"),
+    ("stars", "Feed stars", "SELECT starred_at AS t FROM feed_stars"),
+    ("moods", "Moods logged", "SELECT timestamp AS t FROM moods"),
+    ("uploads", "Photos, videos, files", "SELECT created_at AS t FROM idea_media "
+     "WHERE filename NOT GLOB '*.yt-*' AND filename NOT GLOB '*.sp-*'"),
+    ("songs", "Songs downloaded", "SELECT created_at AS t FROM idea_media "
+     "WHERE media_type = 'audio' AND (filename GLOB '*.yt-*' OR filename GLOB '*.sp-*')"),
+    ("stickers", "Stickers made", "SELECT created_at AS t FROM stickers"),
+    ("capsules", "Time capsules sealed", "SELECT created_at AS t FROM capsules"),
+    ("signups", "New accounts", "SELECT created_at AS t FROM users"),
+)
+
+
+def _content_activity(db, since, today):
+    """Per-day, per-hour and weekday-by-hour counts of every kind of activity,
+    all accounts pooled. A kind whose table doesn't exist yet counts as zero."""
+    heat_since = (date.fromisoformat(today) - timedelta(days=HEATMAP_DAYS - 1)).isoformat()
+    out = {"kinds": [{"key": k, "label": label} for k, label, _ in ACTIVITY],
+           "byDay": {}, "writers": {}, "byHour": {}, "heatmap": {}}
+    try:
+        conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)
+    except sqlite3.Error:
+        return None
+    with closing(conn):
+        for key, _, query in ACTIVITY:
+            try:
+                rows = conn.execute(
+                    f"SELECT substr(t, 1, 10), CAST(strftime('%H', t) AS INTEGER), strftime('%w', t), COUNT(*) "
+                    f"FROM ({query}) "
+                    "WHERE t >= ? AND strftime('%H', t) IS NOT NULL GROUP BY 1, 2", (since,)).fetchall()
+            except sqlite3.Error:
+                continue
+            for day, hour, weekday, n in rows:
+                out["byDay"].setdefault(day, {}).setdefault(key, 0)
+                out["byDay"][day][key] += n
+                if day == today:
+                    out["byHour"][hour] = out["byHour"].get(hour, 0) + n
+                if day >= heat_since and key != "signups":
+                    cell = (int(weekday), hour)
+                    out["heatmap"][cell] = out["heatmap"].get(cell, 0) + n
+        try:
+            # Shares that were later unshared leave shared_feed but stay in this log.
+            for day, n in conn.execute(
+                    "SELECT day, COUNT(*) FROM ops_idea_publications WHERE day >= ? GROUP BY day", (since,)):
+                out["byDay"].setdefault(day, {})["published"] = n
+        except sqlite3.Error:
+            pass
+        try:
+            out["writers"] = dict(conn.execute(
+                "SELECT substr(timestamp, 1, 10) d, COUNT(DISTINCT user_id) FROM ideas WHERE timestamp >= ? GROUP BY d",
+                (since,)))
+        except sqlite3.Error:
+            pass
+    return out
+
+
 def _health(db, uploads, since, today):
     publications = None
     try:
@@ -159,7 +247,7 @@ def _health(db, uploads, since, today):
     }, registered_users, youtube, publications
 
 
-def register(app, db_path, internal_key, has_internal_key):
+def register(app, db_path, internal_key, has_internal_key, current_user=None):
     if not internal_key or not os.environ.get("THINK_TANK_ADMINS", "").strip():
         return
 
@@ -181,12 +269,16 @@ def register(app, db_path, internal_key, has_internal_key):
             conn.executescript(SCHEMA)
             conn.execute("INSERT OR IGNORE INTO started VALUES (1, ?)", (now.isoformat(),))
             conn.execute("DELETE FROM daily_visitors WHERE day < ?", (day,))
-            cutoff = (now.date() - timedelta(days=29)).isoformat()
-            conn.execute("DELETE FROM daily WHERE day < ?", (cutoff,))
+            conn.execute("DELETE FROM hourly_visitors WHERE day < ?", (day,))
+            cutoff = (now.date() - timedelta(days=HISTORY_DAYS + 60)).isoformat()
+            for table in ("daily", "hourly", "screen_views"):
+                conn.execute(f"DELETE FROM {table} WHERE day < ?", (cutoff,))
             conn.execute("DELETE FROM error_buckets WHERE hour < ?", (_utc_hour(now - timedelta(days=7)),))
 
-    @lru_cache(maxsize=2048)
-    def count_visitor(day, fingerprint):
+    @lru_cache(maxsize=4096)
+    def count_visitor(day, hour, fingerprint):
+        # Fingerprints are a keyed hash of the account and day, kept only for
+        # today so each person counts once; earlier days keep just the totals.
         with closing(connect()) as conn, conn:
             inserted = conn.execute(
                 "INSERT OR IGNORE INTO daily_visitors VALUES (?, ?)", (day, fingerprint)
@@ -196,11 +288,18 @@ def register(app, db_path, internal_key, has_internal_key):
                     INSERT INTO daily (day, active_users) VALUES (?, 1)
                     ON CONFLICT(day) DO UPDATE SET active_users = active_users + 1
                 """, (day,))
+            if conn.execute(
+                "INSERT OR IGNORE INTO hourly_visitors VALUES (?, ?, ?)", (day, hour, fingerprint)
+            ).rowcount:
+                conn.execute("""
+                    INSERT INTO hourly (day, hour, active_users) VALUES (?, ?, 1)
+                    ON CONFLICT(day, hour) DO UPDATE SET active_users = active_users + 1
+                """, (day, hour))
 
     @app.after_request
     def collect_operations(response):
         rule = request.url_rule
-        if rule is None or rule.endpoint == "operations_summary":
+        if rule is None or rule.endpoint in ("operations_summary",):
             return response
         status = response.status_code
         success = 200 <= status < 400
@@ -216,7 +315,7 @@ def register(app, db_path, internal_key, has_internal_key):
             prepare(day)
             if actor is not None:
                 fingerprint = hmac.digest(internal_key.encode(), f"think-tank-active:{day}:{actor}".encode(), "sha256")
-                count_visitor(day, fingerprint)
+                count_visitor(day, now.hour, fingerprint)
             if uploaded is not None or error:
                 with closing(connect()) as conn, conn:
                     conn.execute("""
@@ -234,6 +333,33 @@ def register(app, db_path, internal_key, has_internal_key):
             app.logger.warning("Operational counters could not be recorded")
         return response
 
+    @app.post("/ops/view")
+    def operations_view():
+        # The app reports which screen was opened. Only the screen name and the
+        # hour are stored, never who opened it or which note.
+        user = current_user() if current_user else g.get("operations_actor")
+        if user is None:
+            return jsonify({"error": "Unauthorized"}), 401
+        screen = (request.get_json(silent=True) or {}).get("screen")
+        if screen not in SCREENS:
+            return jsonify({"error": "Unknown screen"}), 400
+        now = datetime.now(TZ)
+        day = now.date().isoformat()
+        try:
+            prepare(day)
+            with closing(connect()) as conn, conn:
+                conn.execute("""
+                    INSERT INTO hourly (day, hour, views) VALUES (?, ?, 1)
+                    ON CONFLICT(day, hour) DO UPDATE SET views = views + 1
+                """, (day, now.hour))
+                conn.execute("""
+                    INSERT INTO screen_views (day, screen, views) VALUES (?, ?, 1)
+                    ON CONFLICT(day, screen) DO UPDATE SET views = views + 1
+                """, (day, screen))
+        except (sqlite3.Error, OSError):
+            app.logger.warning("Screen view could not be recorded")
+        return "", 204
+
     @app.get("/_ops/summary")
     def operations_summary():
         # Only the server-rendered admin page supplies this marker. The generic
@@ -242,12 +368,15 @@ def register(app, db_path, internal_key, has_internal_key):
             return jsonify({"error": "Not found"}), 404
 
         now = datetime.now(TZ)
-        days = [(now.date() - timedelta(days=offset)).isoformat() for offset in range(7)]
+        days = [(now.date() - timedelta(days=offset)).isoformat() for offset in range(HISTORY_DAYS)]
         health, registered_users, youtube, publications = _health(db, uploads, days[-1], days[0])
         daily_youtube = {day: youtube.get(day, {"downloads": 0, "bytes": 0}) for day in days} if youtube is not None else {}
         payload = {"observedAt": now.isoformat(), "health": health, "registeredUsers": registered_users,
                    "youtubeToday": daily_youtube.get(days[0]), "publications": publications,
-                   "startedAt": None, "days": [], "recentErrors": []}
+                   "startedAt": None, "viewsStartedAt": None, "days": [], "recentErrors": [],
+                   "hours": [], "usageHeatmap": [], "writingHeatmap": [], "screens": [], "activityKinds": [],
+                   "heatmapDays": HEATMAP_DAYS}
+        content = _content_activity(db, days[-1], days[0])
         try:
             prepare(days[0])
             with closing(connect()) as conn:
@@ -257,6 +386,36 @@ def register(app, db_path, internal_key, has_internal_key):
                 rows = {r["day"]: dict(r) for r in conn.execute(
                     "SELECT day, active_users, upload_bytes, uploads, errors FROM daily WHERE day >= ?",
                     (days[-1],))}
+                views = dict(conn.execute(
+                    "SELECT day, SUM(views) FROM hourly WHERE day >= ? GROUP BY day", (days[-1],)))
+                first_view = conn.execute(
+                    "SELECT MIN(day) FROM screen_views").fetchone()[0]
+                payload["viewsStartedAt"] = first_view
+                today_hours = {r["hour"]: r for r in conn.execute(
+                    "SELECT hour, active_users, views FROM hourly WHERE day = ?", (days[0],))}
+                notes_by_hour = (content or {}).get("byHour", {})
+                payload["hours"] = [{
+                    "hour": h,
+                    "active_users": today_hours[h]["active_users"] if h in today_hours else 0,
+                    "views": today_hours[h]["views"] if h in today_hours else 0,
+                    "activity": notes_by_hour.get(h, 0),
+                } for h in range(24)]
+                heat_since = (now.date() - timedelta(days=HEATMAP_DAYS - 1)).isoformat()
+                usage = {}
+                for r in conn.execute(
+                        "SELECT day, hour, active_users, views FROM hourly WHERE day >= ?", (heat_since,)):
+                    # %w numbering (0 = Sunday) to match the writing heatmap
+                    weekday = (date.fromisoformat(r["day"]).weekday() + 1) % 7
+                    cell = usage.setdefault((weekday, r["hour"]), [0, 0])
+                    cell[0] += r["active_users"]
+                    cell[1] += r["views"]
+                payload["usageHeatmap"] = [
+                    {"weekday": w, "hour": h, "value": a, "views": v} for (w, h), (a, v) in usage.items()]
+                week = days[6]
+                payload["screens"] = [
+                    {"screen": r[0], "week": r[1], "today": r[2]} for r in conn.execute(
+                        "SELECT screen, SUM(views), SUM(CASE WHEN day = ? THEN views ELSE 0 END) "
+                        "FROM screen_views WHERE day >= ? GROUP BY screen ORDER BY 2 DESC", (days[0], week))]
                 payload["days"] = [
                     {"day": day, "active_users": None, "upload_bytes": None, "uploads": None, "errors": None}
                     if day < observed_from else rows.get(
@@ -265,11 +424,20 @@ def register(app, db_path, internal_key, has_internal_key):
                 ]
                 for row in payload["days"]:
                     row["youtube"] = daily_youtube.get(row["day"])
+                    d = row["day"]
+                    row["views"] = (views.get(d, 0) if first_view and d >= first_view else None)
+                    if content is not None:
+                        row["activity"] = {k["key"]: content["byDay"].get(d, {}).get(k["key"], 0) for k in content["kinds"]}
+                        row["writers"] = content["writers"].get(d, 0)
                 payload["recentErrors"] = [dict(r) for r in conn.execute("""
                     SELECT hour, area, status, events FROM error_buckets WHERE hour >= ?
                     ORDER BY hour DESC, area, status LIMIT 40
                 """, (_utc_hour(now.astimezone(timezone.utc) - timedelta(hours=23)),))]
                 payload["startedAt"] = started.isoformat()
+            if content is not None:
+                payload["activityKinds"] = content["kinds"]
+                payload["writingHeatmap"] = [
+                    {"weekday": w, "hour": h, "value": n} for (w, h), n in content["heatmap"].items()]
             health["metrics"] = "healthy"
         except (sqlite3.Error, OSError, ValueError):
             health["metrics"] = "unavailable"

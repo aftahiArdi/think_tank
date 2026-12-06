@@ -40,6 +40,7 @@ import { fetchProfile, uploadAvatar } from "@/lib/api";
 import { toast } from "sonner";
 import { onReflect } from "@/lib/reflect-events";
 import { randomPrompt } from "@/lib/prompts";
+import { trackView } from "@/lib/track-view";
 
 // Everything not on screen at launch is split out of the startup bundle and
 // fetched the first time it's opened (sheets, secondary tabs, settings).
@@ -192,6 +193,11 @@ export function HomeClient() {
 
   // Desktop keyboard shortcuts: N = new idea, W = distraction-free writing, / = search, 1–5 = tabs, S = stats.
   // Ignored while typing or while any sheet/dialog is open.
+  // Anonymous visit count for the admin console: which screen is in front.
+  useEffect(() => {
+    trackView(wrapped.open ? "wrapped" : rewindOpen ? "rewind" : activeTab);
+  }, [activeTab, rewindOpen, wrapped.open]);
+
   const overlayOpen = captureOpen || writeOpen || sketchOpen || settingsOpen || moodOpen || rewindOpen || wrapped.open;
   useEffect(() => {
     if (overlayOpen) return;

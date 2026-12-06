@@ -1,7 +1,8 @@
 "use client";
+import { trackView } from "@/lib/track-view";
 
 import { goBack } from "@/lib/go-back";
-import { use } from "react";
+import { use, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { ArrowLeft } from "lucide-react";
@@ -118,6 +119,7 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 
 export default function RecapDayPage({ params }: { params: Promise<{ date: string }> }) {
   const { date } = use(params);
+  useEffect(() => { trackView("day"); }, [date]);
   const router = useRouter();
 
   const { data: ideasData, isLoading: ideasLoading } = useSWR(

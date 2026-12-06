@@ -1,8 +1,9 @@
 "use client";
+import { trackView } from "@/lib/track-view";
 
 import { PromptLine } from "@/components/ideas/prompt-line";
 import { goBack } from "@/lib/go-back";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { ArrowLeft, Trash2, Calendar, Clock, Copy, Check, Star, Share2, MapPin, Sticker } from "lucide-react";
@@ -78,6 +79,7 @@ function linkify(text: string) {
 export default function IdeaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const ideaId = Number(id);
+  useEffect(() => { trackView("note"); }, [ideaId]);
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
