@@ -119,3 +119,26 @@ def test_thread_is_hidden_unless_the_owner_includes_it(cl):
 
     cl.post(f'/ideas/{idea}/public-link', json={'include_thread': False}, headers=H)
     assert cl.get(f'/public/{token}', headers=P).get_json()['thread'] == []
+
+
+def test_audio_downloads_as_mp3_with_its_own_name(cl, tmp_path, monkeypatch):
+    import app as A
+    import music
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(A.app, 'root_path', str(tmp_path))
+    os.makedirs('uploads/me')
+    with open('uploads/me/9_oct2.m4a', 'wb') as f:
+        f.write(b'm4a')
+    def fake(path, out):
+        out.write(b'ID3mp3'); size = out.tell(); out.seek(0); return size
+    monkeypatch.setattr(music, '_encode_mp3', fake)
+    idea = note('voice')
+    sql("INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, created_at) "
+        "VALUES (?, 'me/9_oct2.m4a', 'oct2.m4a', 'audio', 3, 'now')", (idea,))
+    media(idea, 'pic.jpg', 'image')
+    token = make(cl, idea)
+    res = cl.get(f'/public/{token}/mp3/0', headers=P)
+    assert res.status_code == 200 and res.mimetype == 'audio/mpeg' and res.data == b'ID3mp3'
+    assert 'oct2.mp3' in res.headers['Content-Disposition']
+    assert cl.get(f'/public/{token}/mp3/1', headers=P).status_code == 404  # not audio
+    assert cl.get(f'/public/{token}/mp3/0').status_code == 404  # no server marker

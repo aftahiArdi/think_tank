@@ -15,9 +15,12 @@ import os
 import re
 import secrets
 import sqlite3
+import subprocess
+import tempfile
+import threading
 from datetime import datetime
 
-from flask import Blueprint, jsonify, request, send_from_directory
+from flask import Blueprint, jsonify, request, send_file, send_from_directory
 
 bp = Blueprint('public_links', __name__)
 
@@ -224,3 +227,46 @@ def public_cover(token, media_id):
         return jsonify({'error': 'Not found'}), 404
     return send_from_directory(os.path.abspath(os.path.join('uploads', '.covers')), filename + '.jpg',
                                mimetype='image/jpeg')
+
+
+# MP3 conversion runs ffmpeg, so a public visitor can start at most two at once.
+_ENCODERS = threading.BoundedSemaphore(2)
+
+
+@bp.route('/public/<token>/mp3/<int:media_id>', methods=['GET'])
+def public_mp3(token, media_id):
+    """Download a shared audio attachment as MP3, named after the original file."""
+    import app as A
+    import music
+    if not _internal_only():
+        return jsonify({'error': 'Not found'}), 404
+    conn = A.get_conn()
+    try:
+        note = _resolve(conn, token)
+        row = note and conn.execute(
+            'SELECT filename, original_name, media_type FROM idea_media WHERE idea_id = ? ORDER BY id LIMIT 1 OFFSET ?',
+            (note[0], media_id)).fetchone()
+    finally:
+        conn.close()
+    if not row or row[2] != 'audio':
+        return jsonify({'error': 'Not found'}), 404
+    filename, original = row[0], row[1] or os.path.basename(row[0])
+    path = os.path.join('uploads', filename)
+    if not os.path.isfile(path):
+        return jsonify({'error': 'Not found'}), 404
+    name = os.path.splitext(original)[0] + '.mp3'
+    if filename.lower().endswith('.mp3'):
+        return send_file(os.path.abspath(path), mimetype='audio/mpeg', as_attachment=True, download_name=name)
+    if not _ENCODERS.acquire(blocking=False):
+        return jsonify({'error': 'Busy, try again in a moment.'}), 503
+    output = tempfile.TemporaryFile()
+    try:
+        size = music._encode_mp3(path, output)
+    except Exception:
+        output.close()
+        return jsonify({'error': "Couldn't make an MP3."}), 502
+    finally:
+        _ENCODERS.release()
+    response = send_file(output, mimetype='audio/mpeg', as_attachment=True, download_name=name)
+    response.content_length = size
+    return response

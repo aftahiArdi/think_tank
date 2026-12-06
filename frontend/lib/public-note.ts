@@ -46,7 +46,7 @@ export async function loadPublicNote(token: string): Promise<PublicNote | null> 
 
 /** Stream one shared file (or song cover) back to the visitor, with Range
  *  support so audio and video can seek. */
-export async function streamPublicFile(req: Request, token: string, index: string, what: "media" | "cover") {
+export async function streamPublicFile(req: Request, token: string, index: string, what: "media" | "cover" | "mp3") {
   if (!PUBLIC_TOKEN.test(token) || !/^\d{1,4}$/.test(index)) return new Response("Not found", { status: 404 });
   const width = new URL(req.url).searchParams.get("w");
   const query = what === "media" && (width === "240" || width === "1080") ? `?w=${width}` : "";

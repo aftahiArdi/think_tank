@@ -113,8 +113,8 @@ function Attachment({ token, m }: { token: string; m: PublicMedia }) {
           </div>
         </div>
         <audio src={src} controls preload="metadata" className="w-full" aria-label={m.name} />
-        <a href={src} download={m.name} className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:underline">
-          <Download size={12} /> Download {m.name}
+        <a href={`/s/${token}/d/${m.id}`} download className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:underline">
+          <Download size={12} /> Download MP3
         </a>
       </div>
     );

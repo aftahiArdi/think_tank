@@ -21,7 +21,7 @@ export async function proxy(request: NextRequest) {
     pathname === "/about/prompts" ||
     // Public note links: /s/<22-char token>[/m|c/<n>]. The page and files
     // check the token on the server; nothing else under /s/ exists.
-    /^\/s\/[A-Za-z0-9_-]{22}(\/[mc]\/\d{1,4})?$/.test(pathname) ||
+    /^\/s\/[A-Za-z0-9_-]{22}(\/[mcd]\/\d{1,4})?$/.test(pathname) ||
     pathname.startsWith("/shots/") ||
     pathname.startsWith("/splash/") ||
     pathname.startsWith("/themes/") ||
