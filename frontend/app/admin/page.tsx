@@ -222,7 +222,10 @@ export default async function AdminPage() {
   if (!admins.includes(user)) notFound();
 
   const summary = await loadSummary();
-  const days = summary?.days ?? [];
+  // People counts recorded before the admins were left out (Dec 6, 2026)
+  // include them, so those days fall back to "other people who wrote".
+  const cleanFrom = summary?.startedHourly ? summary.startedHourly.slice(0, 10) : "9999";
+  const days = (summary?.days ?? []).map(d => (d.day < cleanFrom ? { ...d, active_users: null } : d));
   const today = days[0];
   const yesterday = days[1];
   const health = summary?.health;
@@ -239,7 +242,9 @@ export default async function AdminPage() {
 
   const cards = [
     { title: "People active today", value: count(today?.active_users), icon: Users,
-      detail: today?.writers != null ? `${numbers.format(today.writers)} wrote something · ${vsYesterday(today.active_users, yesterday?.active_users) ?? ""}` : "Accounts that used the app" },
+      detail: today?.writers != null
+        ? [`${numbers.format(today.writers)} wrote something`, vsYesterday(today.active_users, yesterday?.active_users)].filter(Boolean).join(" · ")
+        : "Accounts that used the app" },
     { title: "Things done today", value: count(total(today?.activity)), icon: Sparkles,
       detail: vsYesterday(total(today?.activity), total(yesterday?.activity)) ?? "Notes, replies, shares, songs…" },
     { title: "Screen visits today", value: count(today?.views), icon: Eye,
@@ -326,7 +331,7 @@ export default async function AdminPage() {
             <h3 className="mb-1 mt-6 text-sm font-medium">People with the app open</h3>
             {summary.startedHourly && <p className="mb-2 text-xs text-muted-foreground">Counted since {times.format(new Date(summary.startedHourly))}, so this fills in over the next weeks.</p>}
             <Heatmap cells={summary.usageHeatmap} unit="person-hours"
-              empty={`Not enough data yet: this started counting ${summary.startedAt ? shortDay.format(new Date(summary.startedAt)) : "recently"}.`} />
+              empty="Nobody else has had the app open since counting started." />
           </Section>
 
           <Section id="kinds" title="Activity by kind"
@@ -399,7 +404,7 @@ export default async function AdminPage() {
               </table>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              * Days before people-counting started show how many wrote something instead.
+              * Days before Dec 6 show how many other people wrote something (people weren't counted separately from you yet).
               “All” also includes stars, moods, stickers and time capsules.
             </p>
           </Section>
