@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Download, FileText, Mic, Music } from "lucide-react";
-import { loadPublicNote, type PublicMedia } from "@/lib/public-note";
+import { cache } from "react";
+import { loadPublicNote, type PublicMedia, type PublicNote } from "@/lib/public-note";
 
 // A note shared by public link. Read-only, no sign-in. Shows only what
 // public_links.py returns: text, attachments and (if the owner chose) the
@@ -9,13 +10,35 @@ import { loadPublicNote, type PublicMedia } from "@/lib/public-note";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  // Generic on purpose: a link preview in a chat app shouldn't show the note.
-  title: "A note from Think Tank",
-  description: "Shared from Think Tank",
-  robots: { index: false, follow: false, nocache: true },
-  referrer: "no-referrer",
-};
+// One load per request for both the page and its metadata (and one view counted).
+const load = cache(loadPublicNote);
+
+/** What the link says it is: by attachment type, never the note's own text. */
+function label(note: PublicNote | null) {
+  if (!note || note.media.length === 0) return "A note";
+  const kinds = new Set(note.media.map((m) => (m.kind === "song" || m.kind === "voice" ? "audio" : m.kind)));
+  if (kinds.size > 1) return "Media";
+  const many = note.media.length > 1;
+  switch ([...kinds][0]) {
+    case "audio": return "Audio";
+    case "image": return many ? "Images" : "An image";
+    case "video": return many ? "Videos" : "A video";
+    default: return many ? "Files" : "A file";
+  }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  const { token } = await params;
+  const what = label(await load(token));
+  return {
+    // Generic on purpose: a chat app's link preview shows only the kind, not the note.
+    title: `${what} from Think Tank`,
+    description: "Shared from Think Tank",
+    openGraph: { title: `${what} from Think Tank`, description: "Shared from Think Tank", siteName: "Think Tank" },
+    robots: { index: false, follow: false, nocache: true },
+    referrer: "no-referrer",
+  };
+}
 
 const when = new Intl.DateTimeFormat("en-CA", {
   weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -110,13 +133,13 @@ function Attachment({ token, m }: { token: string; m: PublicMedia }) {
 
 export default async function PublicNotePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const note = await loadPublicNote(token);
+  const note = await load(token);
   if (!note) notFound();
 
   return (
     <main className="mx-auto min-h-screen max-w-xl px-4 pb-16"
       style={{ paddingTop: "calc(env(safe-area-inset-top) + 28px)" }}>
-      <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Shared from Think Tank</p>
+      <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{label(note)} · Shared from Think Tank</p>
       <p className="mt-1 text-sm text-muted-foreground">{written(note.timestamp)}</p>
 
       {note.content && (
