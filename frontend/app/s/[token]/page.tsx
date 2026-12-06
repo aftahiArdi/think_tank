@@ -82,11 +82,17 @@ function Attachment({ token, m }: { token: string; m: PublicMedia }) {
             </div>
           )}
           <div className="min-w-0">
-            <p className="font-medium truncate">{m.kind === "song" ? m.title : "Voice memo"}</p>
-            {m.kind === "song" && m.artist && <p className="text-sm text-muted-foreground truncate">{m.artist}</p>}
+            {/* The file's own name; songs show "Title" with the artist underneath. */}
+            <p className="font-medium truncate">{(m.kind === "song" && m.title) || m.name}</p>
+            <p className="text-sm text-muted-foreground truncate">
+              {m.kind === "song" ? m.artist || "Song" : "Audio"}
+            </p>
           </div>
         </div>
-        <audio src={src} controls preload="metadata" className="w-full" />
+        <audio src={src} controls preload="metadata" className="w-full" aria-label={m.name} />
+        <a href={src} download={m.name} className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:underline">
+          <Download size={12} /> Download {m.name}
+        </a>
       </div>
     );
   }
