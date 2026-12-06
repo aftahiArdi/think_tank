@@ -29,6 +29,7 @@ type Summary = {
   observedAt: string;
   startedAt: string | null;
   viewsStartedAt: string | null;
+  startedHourly?: string | null;
   registeredUsers: number | null;
   publications: { today: number; currentlyShared: number } | null;
   health: { database: Status; storage: Status; storageFreePercent: number | null; metrics: Status };
@@ -151,7 +152,8 @@ function Heatmap({ cells, unit, empty }: { cells: Cell[]; unit: string; empty: s
   const grid = new Map(cells.map(c => [`${c.weekday}-${c.hour}`, c.value]));
   const max = Math.max(0, ...cells.map(c => c.value));
   if (!max) return <p className="text-sm text-muted-foreground">{empty}</p>;
-  const legend = [1, 2, 3, 4].map(step => Math.max(1, Math.round((max * step) / 4)));
+  // One swatch per distinct shade (a max of 1 or 2 has fewer than four).
+  const legend = [...new Set([1, 2, 3, 4].map(step => Math.max(1, Math.round((max * step) / 4))))];
   return (
     <div className="overflow-x-auto">
       <div className="min-w-[520px]">
@@ -193,17 +195,19 @@ function Heatmap({ cells, unit, empty }: { cells: Cell[]; unit: string; empty: s
 function BarList({ rows, unit }: { rows: { label: string; value: number; detail?: string }[]; unit: string }) {
   const max = Math.max(1, ...rows.map(r => r.value));
   return (
-    <ul className="space-y-2">
+    <ul className="space-y-3">
       {rows.map(r => (
-        <li key={r.label} className="grid grid-cols-[9.5rem_1fr_auto] items-center gap-3 text-sm"
-          title={`${r.label}: ${numbers.format(r.value)} ${unit}`}>
-          <span className="truncate">{r.label}</span>
-          <span className="h-2.5 rounded-full bg-border/50">
-            <span className="block h-full rounded-full" style={{ width: `${(r.value / max) * 100}%`, background: "var(--foreground)", minWidth: r.value ? 4 : 0 }} />
-          </span>
-          <span className="text-right tabular-nums">
-            {numbers.format(r.value)}{r.detail && <span className="ml-1.5 text-xs text-muted-foreground">{r.detail}</span>}
-          </span>
+        <li key={r.label} className="text-sm" title={`${r.label}: ${numbers.format(r.value)} ${unit}`}>
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="truncate">{r.label}</span>
+            <span className="shrink-0 text-right tabular-nums">
+              <span className="font-medium">{numbers.format(r.value)}</span>
+              {r.detail && <span className="ml-1.5 text-xs text-muted-foreground">{r.detail}</span>}
+            </span>
+          </div>
+          <div className="mt-1 h-2 rounded-full bg-border/50">
+            <div className="h-full rounded-full" style={{ width: `${(r.value / max) * 100}%`, background: "var(--foreground)", minWidth: r.value ? 4 : 0 }} />
+          </div>
         </li>
       ))}
     </ul>
@@ -282,7 +286,7 @@ export default async function AdminPage() {
         </p>
         <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
           <Lock size={13} className="mt-px shrink-0" aria-hidden="true" />
-          Everything here is pooled across all accounts. No names, note text, links or which note was opened are stored or shown.
+          Everything here is pooled across all other accounts: your own use is left out. No names, note text, links or which note was opened are stored or shown.
         </p>
       </header>
 
@@ -309,6 +313,7 @@ export default async function AdminPage() {
               </div>
               <div>
                 <h3 className="mb-2 text-sm font-medium">People active <span className="font-normal text-muted-foreground">· {count(today?.active_users)} today</span></h3>
+                {summary.startedHourly && <p className="-mt-1 mb-2 text-xs text-muted-foreground">Counted by hour since {times.format(new Date(summary.startedHourly))}</p>}
                 <HourBars values={summary.hours.map(h => h.active_users)} unit="people" now={Number(nowHour)} />
               </div>
             </div>
@@ -318,7 +323,8 @@ export default async function AdminPage() {
             note={`Last ${summary.heatmapDays} days, by weekday and hour. Darker = busier. Hover a square for its count.`}>
             <h3 className="mb-2 text-sm font-medium">Everything people did</h3>
             <Heatmap cells={summary.writingHeatmap} unit="things done" empty="No activity in this period." />
-            <h3 className="mb-2 mt-6 text-sm font-medium">People with the app open</h3>
+            <h3 className="mb-1 mt-6 text-sm font-medium">People with the app open</h3>
+            {summary.startedHourly && <p className="mb-2 text-xs text-muted-foreground">Counted since {times.format(new Date(summary.startedHourly))}, so this fills in over the next weeks.</p>}
             <Heatmap cells={summary.usageHeatmap} unit="person-hours"
               empty={`Not enough data yet: this started counting ${summary.startedAt ? shortDay.format(new Date(summary.startedAt)) : "recently"}.`} />
           </Section>

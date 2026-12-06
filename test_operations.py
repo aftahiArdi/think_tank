@@ -11,12 +11,14 @@ def test_admin_snapshot_privacy_activity_and_errors(tmp_path, monkeypatch):
     monkeypatch.setenv("THINK_TANK_ADMINS", "synthetic-admin")
     db = tmp_path / "fixture.sqlite3"
     with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
         conn.executemany("INSERT INTO users (id) VALUES (?)", [(101,), (102,), (103,)])
         operations.ensure_youtube_schema(conn.cursor())
         day = operations.datetime.now(operations.TZ).date().isoformat()
         operations.count_youtube_download(conn, day, 65536)
         operations.count_youtube_download(conn, day, 1024)
+        conn.execute("CREATE TABLE ideas (id INTEGER PRIMARY KEY, user_id INTEGER)")
+        conn.executemany("INSERT INTO ideas VALUES (?, 101)", [(1701,), (1702,)])
         conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, shared_at TEXT)")
         operations.ensure_publication_schema(conn.cursor())
         conn.executemany("INSERT INTO shared_feed VALUES (?, ?)", [(1701, day), (1702, day)])
@@ -122,15 +124,15 @@ def test_screen_views_and_activity_are_counted_without_identities(tmp_path, monk
     now = operations.datetime.now(operations.TZ)
     stamp = now.strftime("%Y-%m-%d %H:%M:%S")
     with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, created_at TEXT)")
-        conn.execute("INSERT INTO users VALUES (101, ?)", (stamp,))
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, created_at TEXT, username TEXT)")
+        conn.execute("INSERT INTO users (id, created_at) VALUES (101, ?)", (stamp,))
         conn.execute("CREATE TABLE ideas (id INTEGER PRIMARY KEY, user_id INTEGER, timestamp TEXT, "
                      "parent_id INTEGER, in_thread INTEGER DEFAULT 0, content TEXT)")
         conn.executemany("INSERT INTO ideas (user_id, timestamp, parent_id, in_thread, content) VALUES (?, ?, ?, ?, ?)", [
             (101, stamp, None, 0, "secret note text"), (101, stamp, 1, 1, "secret reply"), (101, stamp, 1, 0, "past reply")])
-        conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, shared_at TEXT)")
+        conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, user_id INTEGER, shared_at TEXT)")
         operations.ensure_publication_schema(conn.cursor())
-        conn.execute("INSERT INTO shared_feed VALUES (1, ?)", (stamp,))
+        conn.execute("INSERT INTO shared_feed VALUES (1, 101, ?)", (stamp,))
         operations.ensure_youtube_schema(conn.cursor())
     (tmp_path / "uploads").mkdir()
 
@@ -164,3 +166,39 @@ def test_screen_views_and_activity_are_counted_without_identities(tmp_path, monk
     assert data["usageHeatmap"] == [{"weekday": (now.weekday() + 1) % 7, "hour": now.hour, "value": 1, "views": 3}]
     body = client.get("/_ops/summary", headers={**valid, "X-Think-Tank-Ops": "1"}).get_data(as_text=True)
     assert "secret" not in body and "101" not in body
+
+
+def test_admins_own_activity_is_left_out(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("THINK_TANK_ADMINS", "Boss")
+    db = tmp_path / "fixture.sqlite3"
+    stamp = operations.datetime.now(operations.TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, created_at TEXT)")
+        conn.executemany("INSERT INTO users VALUES (?, ?, ?)", [(1, "boss", stamp), (2, "friend", stamp)])
+        conn.execute("CREATE TABLE ideas (id INTEGER PRIMARY KEY, user_id INTEGER, timestamp TEXT, "
+                     "parent_id INTEGER, in_thread INTEGER DEFAULT 0)")
+        conn.executemany("INSERT INTO ideas (user_id, timestamp) VALUES (?, ?)", [(1, stamp), (1, stamp), (2, stamp)])
+        conn.execute("CREATE TABLE shared_feed (idea_id INTEGER UNIQUE, user_id INTEGER, shared_at TEXT)")
+        operations.ensure_publication_schema(conn.cursor())
+        conn.executemany("INSERT INTO shared_feed VALUES (?, ?, ?)", [(1, 1, stamp), (3, 2, stamp)])
+        operations.ensure_youtube_schema(conn.cursor())
+    (tmp_path / "uploads").mkdir()
+
+    app = Flask(__name__)
+    has_key = lambda: request.headers.get("X-Internal-Key") == "k"
+    def current_user():
+        g.operations_actor = int(request.headers["X-As"])
+        return g.operations_actor
+    operations.register(app, db, "k", has_key, current_user=current_user)
+    client = app.test_client()
+    for who in ("1", "1", "2"):
+        assert client.post("/ops/view", json={"screen": "feed"}, headers={"X-Internal-Key": "k", "X-As": who}).status_code == 204
+
+    data = client.get("/_ops/summary", headers={"X-Internal-Key": "k", "X-Think-Tank-Ops": "1"}).json
+    today = data["days"][0]
+    assert data["registeredUsers"] == 1
+    assert (today["active_users"], today["views"], today["writers"]) == (1, 1, 1)
+    assert today["activity"]["notes"] == 1 and today["activity"]["published"] == 1
+    assert today["activity"]["signups"] == 1
+    assert data["publications"] == {"today": 1, "currentlyShared": 1}

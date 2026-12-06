@@ -153,20 +153,34 @@ def ensure_publication_schema(cursor):
 # Every kind of activity, each as a query for its Vancouver-time timestamps.
 # Only counts leave this module; no account, note or text is ever returned.
 ACTIVITY = (
-    ("notes", "Notes", "SELECT timestamp AS t FROM ideas WHERE in_thread = 0 AND parent_id IS NULL"),
-    ("threadReplies", "Thread replies", "SELECT timestamp AS t FROM ideas WHERE in_thread = 1"),
-    ("rewindReplies", "Replies to past notes", "SELECT timestamp AS t FROM ideas WHERE in_thread = 0 AND parent_id IS NOT NULL"),
-    ("published", "Shared to feed", "SELECT shared_at AS t FROM shared_feed"),
-    ("stars", "Feed stars", "SELECT starred_at AS t FROM feed_stars"),
-    ("moods", "Moods logged", "SELECT timestamp AS t FROM moods"),
-    ("uploads", "Photos, videos, files", "SELECT created_at AS t FROM idea_media "
-     "WHERE filename NOT GLOB '*.yt-*' AND filename NOT GLOB '*.sp-*'"),
-    ("songs", "Songs downloaded", "SELECT created_at AS t FROM idea_media "
-     "WHERE media_type = 'audio' AND (filename GLOB '*.yt-*' OR filename GLOB '*.sp-*')"),
-    ("stickers", "Stickers made", "SELECT created_at AS t FROM stickers"),
-    ("capsules", "Time capsules sealed", "SELECT created_at AS t FROM capsules"),
-    ("signups", "New accounts", "SELECT created_at AS t FROM users"),
+    ("notes", "Notes", "SELECT timestamp AS t, user_id AS u FROM ideas WHERE in_thread = 0 AND parent_id IS NULL"),
+    ("threadReplies", "Thread replies", "SELECT timestamp AS t, user_id AS u FROM ideas WHERE in_thread = 1"),
+    ("rewindReplies", "Replies to past notes",
+     "SELECT timestamp AS t, user_id AS u FROM ideas WHERE in_thread = 0 AND parent_id IS NOT NULL"),
+    ("published", "Shared to feed", "SELECT shared_at AS t, user_id AS u FROM shared_feed"),
+    ("stars", "Feed stars", "SELECT starred_at AS t, user_id AS u FROM feed_stars"),
+    ("moods", "Moods logged", "SELECT timestamp AS t, user_id AS u FROM moods"),
+    ("uploads", "Photos, videos, files", "SELECT m.created_at AS t, i.user_id AS u FROM idea_media m "
+     "JOIN ideas i ON i.id = m.idea_id WHERE m.filename NOT GLOB '*.yt-*' AND m.filename NOT GLOB '*.sp-*'"),
+    ("songs", "Songs downloaded", "SELECT m.created_at AS t, i.user_id AS u FROM idea_media m "
+     "JOIN ideas i ON i.id = m.idea_id WHERE m.media_type = 'audio' "
+     "AND (m.filename GLOB '*.yt-*' OR m.filename GLOB '*.sp-*')"),
+    ("stickers", "Stickers made", "SELECT created_at AS t, user_id AS u FROM stickers"),
+    ("capsules", "Time capsules sealed", "SELECT created_at AS t, user_id AS u FROM capsules"),
+    ("signups", "New accounts", "SELECT created_at AS t, id AS u FROM users"),
 )
+
+
+def excluded_usernames():
+    """The admins: the console shows what everyone else does, not them."""
+    return tuple(sorted({n.strip().lower() for n in os.environ.get("THINK_TANK_ADMINS", "").split(",") if n.strip()}))
+
+
+def _not_admin(column):
+    names = excluded_usernames()
+    if not names:
+        return "1", ()
+    return (f"{column} NOT IN (SELECT id FROM users WHERE lower(username) IN ({','.join('?' * len(names))}))", names)
 
 
 def _content_activity(db, since, today):
@@ -185,7 +199,8 @@ def _content_activity(db, since, today):
                 rows = conn.execute(
                     f"SELECT substr(t, 1, 10), CAST(strftime('%H', t) AS INTEGER), strftime('%w', t), COUNT(*) "
                     f"FROM ({query}) "
-                    "WHERE t >= ? AND strftime('%H', t) IS NOT NULL GROUP BY 1, 2", (since,)).fetchall()
+                    f"WHERE t >= ? AND strftime('%H', t) IS NOT NULL AND {_not_admin('u')[0]} GROUP BY 1, 2",
+                    (since, *_not_admin('u')[1])).fetchall()
             except sqlite3.Error:
                 continue
             for day, hour, weekday, n in rows:
@@ -199,14 +214,15 @@ def _content_activity(db, since, today):
         try:
             # Shares that were later unshared leave shared_feed but stay in this log.
             for day, n in conn.execute(
-                    "SELECT day, COUNT(*) FROM ops_idea_publications WHERE day >= ? GROUP BY day", (since,)):
+                    "SELECT p.day, COUNT(*) FROM ops_idea_publications p JOIN ideas i ON i.id = p.idea_id "
+                    f"WHERE p.day >= ? AND {_not_admin('i.user_id')[0]} GROUP BY p.day", (since, *_not_admin('i.user_id')[1])):
                 out["byDay"].setdefault(day, {})["published"] = n
         except sqlite3.Error:
             pass
         try:
             out["writers"] = dict(conn.execute(
-                "SELECT substr(timestamp, 1, 10) d, COUNT(DISTINCT user_id) FROM ideas WHERE timestamp >= ? GROUP BY d",
-                (since,)))
+                "SELECT substr(timestamp, 1, 10) d, COUNT(DISTINCT user_id) FROM ideas "
+                f"WHERE timestamp >= ? AND {_not_admin('user_id')[0]} GROUP BY d", (since, *_not_admin('user_id')[1])))
         except sqlite3.Error:
             pass
     return out
@@ -216,15 +232,19 @@ def _health(db, uploads, since, today):
     publications = None
     try:
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
-            registered_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            where, args = _not_admin("id")
+            registered_users = conn.execute(f"SELECT COUNT(*) FROM users WHERE {where}", args).fetchone()[0]
             youtube = {day: {"downloads": count, "bytes": size} for day, count, size in conn.execute(
                 "SELECT day, downloads, saved_bytes FROM ops_youtube_daily WHERE day >= ?", (since,))}
             try:
+                where, args = _not_admin("i.user_id")
                 publications = {
                     "today": conn.execute(
-                        "SELECT COUNT(*) FROM ops_idea_publications WHERE day = ?", (today,)
-                    ).fetchone()[0],
-                    "currentlyShared": conn.execute("SELECT COUNT(*) FROM shared_feed").fetchone()[0],
+                        "SELECT COUNT(*) FROM ops_idea_publications p JOIN ideas i ON i.id = p.idea_id "
+                        f"WHERE p.day = ? AND {where}", (today, *args)).fetchone()[0],
+                    "currentlyShared": conn.execute(
+                        f"SELECT COUNT(*) FROM shared_feed s JOIN ideas i ON i.id = s.idea_id WHERE {where}",
+                        args).fetchone()[0],
                 }
             except sqlite3.Error:
                 pass  # A database awaiting the publication migration still reports its other metrics.
@@ -268,12 +288,27 @@ def register(app, db_path, internal_key, has_internal_key, current_user=None):
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             conn.execute("INSERT OR IGNORE INTO started VALUES (1, ?)", (now.isoformat(),))
+            # Hour-by-hour counting began later than the daily totals.
+            conn.execute("CREATE TABLE IF NOT EXISTS started_hourly (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT NOT NULL)")
+            conn.execute("INSERT OR IGNORE INTO started_hourly VALUES (1, ?)", (now.isoformat(),))
             conn.execute("DELETE FROM daily_visitors WHERE day < ?", (day,))
             conn.execute("DELETE FROM hourly_visitors WHERE day < ?", (day,))
             cutoff = (now.date() - timedelta(days=HISTORY_DAYS + 60)).isoformat()
             for table in ("daily", "hourly", "screen_views"):
                 conn.execute(f"DELETE FROM {table} WHERE day < ?", (cutoff,))
             conn.execute("DELETE FROM error_buckets WHERE hour < ?", (_utc_hour(now - timedelta(days=7)),))
+
+    @lru_cache(maxsize=4)
+    def admin_ids(day):
+        names = excluded_usernames()
+        if not names:
+            return frozenset()
+        try:
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+                return frozenset(r[0] for r in conn.execute(
+                    f"SELECT id FROM users WHERE lower(username) IN ({','.join('?' * len(names))})", names))
+        except sqlite3.Error:
+            return frozenset()
 
     @lru_cache(maxsize=4096)
     def count_visitor(day, hour, fingerprint):
@@ -305,6 +340,8 @@ def register(app, db_path, internal_key, has_internal_key, current_user=None):
         success = 200 <= status < 400
         uploaded = g.get("uploaded_file_bytes") if success else None
         actor = g.get("operations_actor") if success and has_internal_key() else None
+        if g.get("operations_actor") in admin_ids(datetime.now(TZ).date().isoformat()):
+            actor = uploaded = None  # the console leaves out the admins' own use; errors still count
         error = 500 <= status <= 599
         if actor is None and uploaded is None and not error:
             return response
@@ -345,6 +382,8 @@ def register(app, db_path, internal_key, has_internal_key, current_user=None):
             return jsonify({"error": "Unknown screen"}), 400
         now = datetime.now(TZ)
         day = now.date().isoformat()
+        if user in admin_ids(day):
+            return "", 204
         try:
             prepare(day)
             with closing(connect()) as conn, conn:
@@ -391,6 +430,7 @@ def register(app, db_path, internal_key, has_internal_key, current_user=None):
                 first_view = conn.execute(
                     "SELECT MIN(day) FROM screen_views").fetchone()[0]
                 payload["viewsStartedAt"] = first_view
+                payload["startedHourly"] = conn.execute("SELECT at FROM started_hourly").fetchone()[0]
                 today_hours = {r["hour"]: r for r in conn.execute(
                     "SELECT hour, active_users, views FROM hourly WHERE day = ?", (days[0],))}
                 notes_by_hour = (content or {}).get("byHour", {})
