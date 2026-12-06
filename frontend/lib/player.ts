@@ -113,6 +113,10 @@ function element(): HTMLAudioElement {
   a.addEventListener("error", () => { stopBuffering(); set({ playing: false, error: true }); });
   hub.audio = a;
   bindMediaSession();
+  window.addEventListener("pagehide", persistSession);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") persistSession();
+  });
   return a;
 }
 
@@ -184,6 +188,43 @@ function load(queue: Track[], index: number) {
   hub.releasePosition = bindAudioResume(a, track.src);
   syncMetadata();
   a.play().catch(() => { stopBuffering(); set({ playing: false }); });
+  persistSession();
+}
+
+// --- surviving a full page load ---
+// The song, its queue and whether it was playing are kept for this tab in
+// sessionStorage; the playhead itself is kept by audio-resume. After a reload
+// the bar comes back with the same song at the same spot. Browsers only allow
+// sound without a fresh tap on sites you use a lot, so if play() is refused
+// the song waits, paused, one tap from carrying on.
+const SESSION_KEY = "tt-now-playing";
+const SESSION_MAX_AGE = 30 * 60_000;
+
+function persistSession() {
+  try {
+    if (!hub.state.track || !hub.audio) { sessionStorage.removeItem(SESSION_KEY); return; }
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+      queue: hub.state.queue, index: hub.state.index,
+      playing: !hub.audio.paused || hub.state.buffering, at: Date.now(),
+    }));
+  } catch { /* storage unavailable: nothing to restore later */ }
+}
+
+export function restoreSession() {
+  if (typeof window === "undefined" || hub.state.track) return;
+  let saved: { queue: Track[]; index: number; playing: boolean; at: number } | null = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? "null");
+  } catch { return; }
+  if (!saved || !Array.isArray(saved.queue) || !saved.queue[saved.index]?.src
+      || Date.now() - saved.at > SESSION_MAX_AGE) return;
+  const a = element();
+  const track = saved.queue[saved.index];
+  set({ track, queue: saved.queue, index: saved.index, duration: 0, error: false, playing: false });
+  a.src = track.src;
+  hub.releasePosition = bindAudioResume(a, track.src);
+  syncMetadata();
+  if (saved.playing) a.play().catch(() => set({ playing: false }));
 }
 
 export async function resume() {
@@ -256,4 +297,5 @@ export function close() {
   }
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
   set(INITIAL);
+  persistSession();
 }

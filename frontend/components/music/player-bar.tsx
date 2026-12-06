@@ -4,10 +4,10 @@ import { titleColours } from "@/lib/media";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { noteInAppNavigation } from "@/lib/go-back";
 import { ChevronDown, Pause, Play, SkipBack, SkipForward, RotateCcw, RotateCw, X, Music2 } from "lucide-react";
 import {
-  close, pause, playerAudio, resume, seek, seekBy, skip, toggle, usePlayer, type Track,
-} from "@/lib/player";
+  close, pause, playerAudio, resume, seek, seekBy, skip, toggle, usePlayer, type Track, restoreSession } from "@/lib/player";
 import { haptics } from "@/lib/haptics";
 
 function fmt(s: number) {
@@ -402,6 +402,16 @@ export function PlayerBar() {
   const pathname = usePathname();
   const [expanded, setExpanded] = useState(false);
   const lineRef = useRef<HTMLDivElement>(null);
+
+  // A full page load (refresh, browser back past the first page) brings back
+  // the song that was playing, at the same spot.
+  useEffect(() => { restoreSession(); }, []);
+
+  // Lets the Back buttons know there is in-app history behind this page.
+  const firstPath = useRef(pathname);
+  useEffect(() => {
+    if (pathname !== firstPath.current) { firstPath.current = pathname; noteInAppNavigation(); }
+  }, [pathname]);
 
   // Room at the end of every page so the bar never covers the last thing on it.
   useEffect(() => {
