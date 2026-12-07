@@ -220,6 +220,21 @@ When changing one of these machines, change the reducer, then re-run its checker
 
 Start with the [ranked handoff](docs/superpowers/plans/2026-12-05-personal-reliability-handoff.md). The [synthetic lab](bench/personal-lab/README.md) includes repeatable tests and the measurements behind the storage and scaling decisions.
 
+## Adding a theme
+
+Follow `docs/adding-a-theme.md` (also the project skill `add-theme`). Each theme's
+entry in `frontend/lib/themes.ts` carries its `style` (cursor, smear and intro
+motion) and `pointer` (mouse pointer look). `npm run test:theme-coverage` fails if a
+theme skips part of the app; older themes' known gaps are in
+`frontend/verify/theme-coverage-gaps.json`, which may only shrink.
+
+## Themed intro (2026-12-07)
+
+The opening intro (`#tt-intro`, plain HTML/CSS in `app/layout.tsx` and `globals.css`)
+uses the theme's background, art and font, with a motion per `style` family. The head
+script sets `data-tt-style` and `--tt-intro-art` from `THEMES` before paint. In the
+iPhone home-screen app it blooms from the fixed dark launch image.
+
 ## Themed cursors (2026-12-07)
 
 Each theme has a text-cursor + smear style and its own mouse pointers. Settings → **Themed cursor** (per device, `localStorage["tt-themed-caret"] = "0"` means off) brings back the plain cursor, the original smear and the system pointers.
