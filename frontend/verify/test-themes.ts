@@ -2,19 +2,27 @@ import test from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { THEMES } from "../lib/themes";
 
 const root = process.cwd();
-const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css", "app/themes-brutalist.css", "app/themes-neumorphic.css", "app/themes-eva.css", "app/themes-psychedelia.css", "app/themes-cassette.css", "app/themes-industrial.css", "app/themes-odyssey.css", "app/themes-te.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky", "neumorphic-dark", "eva", "psychedelia", "cassette", "industrial", "odyssey", "te"];
-// Light themes added since: held to the same readability, not darkness.
-const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist", "neumorphic", "aero"];
+// Every theme stylesheet globals.css imports, plus globals.css itself.
+const globals = readFileSync(join(root, "app/globals.css"), "utf8");
+const css = [globals, ...[...globals.matchAll(/@import "\.\/(themes[\w-]*\.css)";/g)].map((m) => readFileSync(join(root, "app", m[1]), "utf8"))].join("\n");
+// Light or dark comes from each theme's entry in lib/themes.ts.
+const DARK = THEMES.filter((t) => !t.light).map((t) => t.name as string);
+const LIGHT = THEMES.filter((t) => t.light).map((t) => t.name as string);
+// Known gaps in the original themes, left as they look today (2026-12-07): their
+// grey secondary text is below 4.5:1 (2.85-4.08), and Glass Modern's cards are
+// see-through (rgba), which can't be measured as one colour. Every other theme,
+// and every theme added from now on, gets the full checks. Don't add to this list.
+const KNOWN_GAPS = ["glass-modern", "midnight", "moonlight", "warm-charcoal", "nord", "forest", "soft-neutral"];
 
 function vars(name: string): Record<string, string> {
-  // A theme may have other one-line rules too: its colour block sets --background.
-  const block = [...css.matchAll(new RegExp(`\\n:root\\[data-theme="${name}"\\] \\{([^}]*)\\}`, "g"))]
-    .find((m) => m[1].includes("--background:"));
-  assert.ok(block, `${name} has no colour block`);
-  return Object.fromEntries([...block[1].matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  // Every block for exactly this theme (with or without :root), merged in order,
+  // so a later override wins as it does in the browser.
+  const blocks = [...css.matchAll(new RegExp(`\\n(?::root)?\\[data-theme="${name}"\\] \\{([^}]*)\\}`, "g"))].map((m) => m[1]);
+  assert.ok(blocks.some((b) => b.includes("--background:")), `${name} has no colour block`);
+  return Object.fromEntries(blocks.flatMap((b) => [...b.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])));
 }
 function lum(hex: string): number {
   assert.match(hex, /^#[0-9a-f]{6}$/);
@@ -27,14 +35,14 @@ const contrast = (a: string, b: string) => {
   return (x + 0.05) / (y + 0.05);
 };
 
-for (const name of NEW) {
+for (const name of DARK.filter((n) => !KNOWN_GAPS.includes(n))) {
   test(`${name} is dark`, () => {
     const v = vars(name);
     for (const k of ["background", "card", "popover"]) assert.ok(lum(v[k]) < 0.06, `${k} ${v[k]} is too light`);
   });
 }
-for (const name of [...NEW, ...LIGHT]) {
-  test(`${name} is readable`, () => {
+for (const name of [...DARK, ...LIGHT]) {
+  if (!KNOWN_GAPS.includes(name)) test(`${name} is readable`, () => {
     const v = vars(name);
     for (const [a, b] of [["foreground", "background"], ["card-foreground", "card"], ["muted-foreground", "card"],
       ["muted-foreground", "background"], ["muted-foreground", "muted"], ["primary-foreground", "primary"]]) {

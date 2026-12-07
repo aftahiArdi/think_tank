@@ -9,7 +9,7 @@
     "lint": "eslint",
     "test:smear": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-smear verify/test-smear.ts && node --test /tmp/tt-smear/verify/test-smear.js",
     "test:reel": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-reel verify/test-reel.ts && node --test /tmp/tt-reel/verify/test-reel.js",
-    "test:themes": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-themes verify/test-themes.ts && node --test /tmp/tt-themes/test-themes.js",
+    "test:themes": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-themes verify/test-themes.ts && node --test /tmp/tt-themes/verify/test-themes.js",
     "verify": "tsc --target es2022 --module commonjs --moduleResolution node --strict --skipLibCheck --types node --outDir /tmp/tt-verify verify/check-machines.ts && node /tmp/tt-verify/verify/check-machines.js",
     "test:ink": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-ink verify/test-ink.ts && node --test /tmp/tt-ink/verify/test-ink.js",
     "test:media": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-media verify/test-media.ts && node --test /tmp/tt-media/verify/test-media.js",
