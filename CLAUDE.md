@@ -105,7 +105,7 @@ frontend/
 
 ## SWR config
 
-`revalidateOnFocus: false`, `revalidateOnReconnect: false`, `dedupingInterval: 10000` — set globally in `components/providers.tsx`. Ideas only refetch on: initial load, manual pull-to-refresh (`mutate()`), or after a write. Do not re-enable background revalidation — the data is single-user and writes go through optimistic updates.
+`revalidateOnFocus: false`, `revalidateOnReconnect: false`, `dedupingInterval: 10000` — set globally in `components/providers.tsx`. Exceptions, at the user's request (2026-12-06): the Ideas list (`use-ideas.ts`) and the shared Feed (`use-feed.ts`) also refresh when the app comes to the front and every 30 s while visible, so ideas added from outside the app (Shortcut, Claude/MCP) and posts others share appear without a reload. The Ideas refresh only refetches page 1 and stitches it on with `mergeFirstPage`. Keep other lists on manual refresh.
 
 ## Service worker
 

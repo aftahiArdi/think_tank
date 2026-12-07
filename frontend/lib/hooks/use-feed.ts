@@ -7,6 +7,10 @@ export function useFeed() {
   const { data, isLoading, mutate } = useSWR("feed", fetchFeed, {
     revalidateOnFocus: true,
     dedupingInterval: 5000,
+    // Posts others share appear without a reload while the Feed tab is open.
+    refreshInterval: 30_000,
+    refreshWhenHidden: false,
+    refreshWhenOffline: false,
   });
 
   const posts: FeedPost[] = data?.posts ?? [];

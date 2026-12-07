@@ -199,7 +199,17 @@ export function useIdeas() {
       sessionLive = true;
       return merged;
     },
-    { fallbackData: cached },
+    {
+      fallbackData: cached,
+      // Ideas also arrive from outside the app (iPhone Shortcut, Claude). Show them
+      // without a reload: check when the app comes back to the front, and every
+      // 30 s while it is open. Only page 1 is fetched; mergeFirstPage keeps the
+      // scrolled tail, and outbox rows are separate, so this can't drop anything.
+      revalidateOnFocus: true,
+      refreshInterval: 30_000,
+      refreshWhenHidden: false,
+      refreshWhenOffline: false,
+    },
   );
   dataRef.current = data;
 
