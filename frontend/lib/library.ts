@@ -25,6 +25,8 @@ export interface MediaItem {
   timestamp: string;
   snippet: string;
   url: string;
+  cover?: string | null;
+  cover_palette?: string[] | null;
 }
 
 export interface LinkItem {
@@ -57,8 +59,8 @@ export function toTrack(item: MediaItem) {
     src: item.url,
     title: info.title,
     artist: info.artist,
-    artwork: info.key ? coverUrl(item.filename) : null,
-    palette: null as string[] | null,
+    artwork: item.cover || (info.key ? coverUrl(item.filename) : null),
+    palette: (item.cover_palette ?? null) as string[] | null,
     ideaId: item.idea_id,
   };
 }

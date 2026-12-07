@@ -208,7 +208,7 @@ export default function RecapDayPage({ params }: { params: Promise<{ date: strin
             <SectionHeading>Voice memos · {audios.length}</SectionHeading>
             <div className="space-y-2">
               {audios.map((m) => (
-                <VoiceMemoPlayer key={m.id} src={m.url} />
+                <VoiceMemoPlayer key={m.id} src={m.url} cover={m.cover} />
               ))}
             </div>
           </div>

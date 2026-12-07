@@ -3,6 +3,7 @@ import { findLinks } from "@/lib/links";
 import { notFound } from "next/navigation";
 import { Download, FileText, Mic, Music } from "lucide-react";
 import { cache } from "react";
+import { publicUrl } from "@/lib/google-auth";
 import { SaveSharedNote } from "@/components/ideas/save-shared-note";
 import { loadPublicNote, type PublicMedia, type PublicNote } from "@/lib/public-note";
 
@@ -31,12 +32,17 @@ function label(note: PublicNote | null) {
 
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
   const { token } = await params;
-  const what = label(await load(token));
+  const note = await load(token);
+  const what = label(note);
+  // An audio cover the owner set (or a song's own) is the link's preview picture.
+  const covered = note?.media.find((m) => (m.kind === "song" || m.kind === "voice") && m.cover);
+  const images = covered ? [{ url: `${publicUrl()}/s/${token}/c/${covered.id}`, width: 600, height: 600 }] : undefined;
   return {
     // Generic on purpose: a chat app's link preview shows only the kind, not the note.
     title: `${what} from Think Tank`,
     description: "Shared from Think Tank",
-    openGraph: { title: `${what} from Think Tank`, description: "Shared from Think Tank", siteName: "Think Tank" },
+    openGraph: { title: `${what} from Think Tank`, description: "Shared from Think Tank", siteName: "Think Tank", images },
+    twitter: images ? { card: "summary", images } : undefined,
     robots: { index: false, follow: false, nocache: true },
     referrer: "no-referrer",
   };
@@ -95,7 +101,7 @@ function Attachment({ token, m }: { token: string; m: PublicMedia }) {
     return (
       <div className={box + " p-3"}>
         <div className="flex items-center gap-3 mb-2">
-          {m.kind === "song" && m.cover ? (
+          {m.cover ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={`/s/${token}/c/${m.id}`} alt="" className="size-12 rounded-lg object-cover" />
           ) : (

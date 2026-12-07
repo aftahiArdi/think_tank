@@ -164,7 +164,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
                   />
                 ) : m.media_type === "audio" ? (
                   // Songs are listed by NoteSongs above.
-                  isVoiceMemo(m) ? <VoiceMemoPlayer key={m.id} src={m.url} /> : null
+                  isVoiceMemo(m) ? <VoiceMemoPlayer key={m.id} src={m.url} cover={m.cover} /> : null
                 ) : m.media_type === "file" ? (
                   <FileCard key={m.id} media={m} />
                 ) : (

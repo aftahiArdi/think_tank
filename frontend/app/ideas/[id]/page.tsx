@@ -19,6 +19,7 @@ import { useSwipeBack } from "@/lib/hooks/use-swipe-back";
 import { formatDate, formatTime } from "@/lib/utils/dates";
 import type { Idea } from "@/lib/types";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
+import { CoverButton } from "@/components/music/cover-button";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
 import { toast } from "sonner";
@@ -373,7 +374,7 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
           )}
 
           {/* Songs: downloads from YouTube Music / Spotify links, and uploaded tracks */}
-          <NoteSongs idea={idea} />
+          <NoteSongs idea={idea} editCovers />
 
           {/* Media */}
           {attachments.length > 0 && (
@@ -394,8 +395,11 @@ export default function IdeaPage({ params }: { params: Promise<{ id: string }> }
                 ) : m.media_type === "audio" ? (
                   isVoiceMemo(m) ? (
                     <div key={m.id} className="space-y-1.5">
-                      <VoiceMemoPlayer src={m.url} />
-                      <div className="flex justify-end"><SaveButton items={[saveItem(m)]} compact /></div>
+                      <VoiceMemoPlayer src={m.url} cover={m.cover} />
+                      <div className="flex justify-end gap-1.5">
+                        <CoverButton mediaId={m.id} ideaId={idea.id} hasCover={Boolean(m.cover)} />
+                        <SaveButton items={[saveItem(m)]} compact />
+                      </div>
                     </div>
                   ) : null /* songs are listed above */
                 ) : m.media_type === "file" ? (

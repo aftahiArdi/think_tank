@@ -1,6 +1,7 @@
 """The Library tab: your own attachments and links, by type, newest first."""
 from flask import Blueprint, jsonify, request
 
+import covers
 import links
 
 bp = Blueprint('library', __name__)
@@ -35,7 +36,7 @@ def _media_page(conn, user_id, types, q, cursor):
         (*params, PAGE + 1)).fetchall()
     items = [{'kind': 'media', 'id': r[0], 'idea_id': r[1], 'filename': r[2], 'original_name': r[3],
               'media_type': r[4], 'file_size': r[5], 'timestamp': r[6], 'snippet': _snippet(r[7]),
-              'url': f'/api/flask/uploads/{r[2]}'} for r in rows[:PAGE]]
+              'url': f'/api/flask/uploads/{r[2]}', **covers.fields(r[2], r[4])} for r in rows[:PAGE]]
     last = rows[PAGE - 1] if len(rows) > PAGE else None
     return items, f"{last[6] or ''}|{last[0]}" if last else None
 
@@ -50,7 +51,8 @@ def _add_audio(conn, items):
                 'SELECT idea_id, id, filename, media_type, file_size FROM idea_media '
                 f"WHERE media_type = 'audio' AND idea_id IN ({','.join('?' * len(ids))}) ORDER BY id", ids):
             found.setdefault(r[0], []).append({'id': r[1], 'filename': r[2], 'media_type': r[3],
-                                               'file_size': r[4], 'url': f'/api/flask/uploads/{r[2]}'})
+                                               'file_size': r[4], 'url': f'/api/flask/uploads/{r[2]}',
+                                               **covers.fields(r[2], r[3])})
     for item in firsts:
         item['media'] = found.get(item['idea_id'], [])
 

@@ -197,7 +197,10 @@ export const IdeaCard = memo(function IdeaCard({
                     className="h-10 px-3 rounded-lg flex-shrink-0 flex items-center gap-2"
                     style={{ backgroundColor: "var(--muted)" }}
                   >
-                    <Mic size={14} style={{ color: "var(--muted-foreground)" }} />
+                    {m.cover
+                      // eslint-disable-next-line @next/next/no-img-element
+                      ? <img src={m.cover} alt="" className="w-6 h-6 rounded object-cover" />
+                      : <Mic size={14} style={{ color: "var(--muted-foreground)" }} />}
                     <span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Voice memo</span>
                   </div>
                 ) : (

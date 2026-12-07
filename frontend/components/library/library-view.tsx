@@ -72,7 +72,7 @@ const tile = "tap tt-tile relative block w-full aspect-square overflow-hidden";
 const TYPE_ICONS = { audio: Music2, youtube: Youtube, spotify: Disc3, links: Link2, video: Video, image: ImageIcon, file: FileText } as const;
 
 function toMedia(m: MediaItem): IdeaMedia {
-  return { id: m.id, filename: m.filename, media_type: m.media_type, file_size: m.file_size, url: m.url } as IdeaMedia;
+  return { id: m.id, filename: m.filename, media_type: m.media_type, file_size: m.file_size, url: m.url, cover: m.cover, cover_palette: m.cover_palette } as IdeaMedia;
 }
 
 // No <video> until a tap: a page of clips would all start loading at once.
@@ -314,7 +314,7 @@ export function LibraryView({ stamp }: { stamp?: string }) {
     if (type === "audio") return media.map((m) => (
       <div key={m.id}>
         <SongRow track={toTrack(m)} queue={audioQueue(media, m)} media={toMedia(m)} onOpen={openNote}
-          canRemove onRemoved={() => void mutate()} />
+          canRemove canEditCover onRemoved={() => void mutate()} />
         <NoteLink ideaId={m.idea_id} snippet={m.snippet} timestamp={m.timestamp} />
       </div>
     ));

@@ -681,3 +681,17 @@ export async function revokePublicLink(ideaId: number) {
   const res = await fetch(`${API_BASE}/ideas/${ideaId}/public-link`, { method: "DELETE" });
   return handleResponse<PublicLinkState>(res);
 }
+
+/** Set an audio attachment's album cover (the note's owner only). */
+export async function setMediaCover(mediaId: number, image: File) {
+  const formData = new FormData();
+  formData.append("image", image);
+  const res = await fetch(`${API_BASE}/media/${mediaId}/cover`, { method: "PUT", body: formData });
+  return handleResponse<{ cover?: string; cover_palette?: string[] | null }>(res);
+}
+
+/** Remove a picked album cover; a downloaded song gets its own one back. */
+export async function removeMediaCover(mediaId: number) {
+  const res = await fetch(`${API_BASE}/media/${mediaId}/cover`, { method: "DELETE" });
+  return handleResponse<{ cover?: string; cover_palette?: string[] | null }>(res);
+}

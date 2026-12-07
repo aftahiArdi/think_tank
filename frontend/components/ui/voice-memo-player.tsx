@@ -27,7 +27,8 @@ function fmt(s: number) {
 
 const BAR_COUNT = 48;
 
-export function VoiceMemoPlayer({ src }: { src: string }) {
+/** `cover`: the memo's album cover, if its owner set one. */
+export function VoiceMemoPlayer({ src, cover }: { src: string; cover?: string | null }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const rafRef = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -56,6 +57,13 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
     const onPosition = () => setCurrentTime(audio.currentTime);
     const onPlay = () => {
       setPlaying(true);
+      // The lock screen shows what is playing, with its cover.
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: "Voice memo", artist: "Think Tank",
+          artwork: cover ? [{ src: cover, sizes: "600x600", type: "image/jpeg" }] : [],
+        });
+      }
       stopFrames();
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -89,7 +97,7 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
       audio.removeEventListener("ended", onEnded);
       stopFrames();
     };
-  }, [src, tick]);
+  }, [src, tick, cover]);
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -155,14 +163,22 @@ export function VoiceMemoPlayer({ src }: { src: string }) {
         <button
           onClick={toggle}
           aria-label={playing ? "Pause voice memo" : "Play voice memo"}
-          className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 active:scale-95 transition-transform"
+          className={`relative w-12 h-12 flex items-center justify-center flex-shrink-0 overflow-hidden active:scale-95 transition-transform ${cover ? "rounded-lg" : "rounded-full"}`}
           style={{
             backgroundColor: "var(--primary)",
             boxShadow: playing ? "0 0 0 4px color-mix(in srgb, var(--primary) 25%, transparent)" : "none",
             transition: "box-shadow 0.2s, transform 0.1s",
           }}
         >
-          {playing
+          {cover ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={cover} alt="" className="absolute inset-0 size-full object-cover" draggable={false} />
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white">
+                {playing ? <Pause size={18} fill="currentColor" strokeWidth={0} /> : <Play size={18} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />}
+              </span>
+            </>
+          ) : playing
             ? <Pause size={20} fill="var(--primary-foreground)" strokeWidth={0} style={{ color: "var(--primary-foreground)" }} />
             : <Play size={20} fill="var(--primary-foreground)" strokeWidth={0} style={{ marginLeft: 2, color: "var(--primary-foreground)" }} />}
         </button>

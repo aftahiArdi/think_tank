@@ -136,3 +136,10 @@ def test_deleting_the_note_removes_its_covers(cl):
     leftovers = [f for root in ("uploads/.covers", "uploads/.covers-original")
                  for _, _, files in os.walk(root) for f in files]
     assert leftovers == []
+
+
+def test_library_lists_the_cover(cl):
+    m = audio(cl)
+    put_cover(cl, m["id"])
+    item = cl.get("/library?type=audio", headers=ME).get_json()["items"][0]
+    assert item["cover"] == note_media(cl)[0]["cover"]

@@ -59,3 +59,11 @@ test("a link finds its own downloaded song", () => {
   assert.equal(songFor("https://youtu.be/zzzzzzzzzzz", audio), null);
   assert.equal(songFor("https://example.com", audio), null);
 });
+
+test("a cover the owner picked is the track's artwork, with its colours", () => {
+  const t = toTrack({ ...item("aardi/6_my_mix.m4a"), cover: "/api/flask/music/cover/aardi/6_my_mix.m4a?v=1", cover_palette: ["#aa3311"] });
+  assert.equal(t.artwork, "/api/flask/music/cover/aardi/6_my_mix.m4a?v=1");
+  assert.deepEqual(t.palette, ["#aa3311"]);
+  const song = toTrack({ ...item("aardi/5_Queen_-_Bohemian.yt-abc.m4a"), cover: "/picked?v=2" });
+  assert.equal(song.artwork, "/picked?v=2");
+});

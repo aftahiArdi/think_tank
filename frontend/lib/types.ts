@@ -5,6 +5,10 @@ export interface IdeaMedia {
   media_type: "image" | "sketch" | "video" | "audio" | "file";
   file_size: number;
   url: string;
+  /** Audio only: its album cover (changes address when the cover changes). */
+  cover?: string | null;
+  /** Colours of a cover the owner picked. */
+  cover_palette?: string[] | null;
 }
 
 export interface Category {

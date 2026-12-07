@@ -16,6 +16,7 @@ import { getCurrentUsername } from "@/lib/biometric";
 import { patchFeedIdea } from "@/lib/hooks/use-ideas";
 import { haptics } from "@/lib/haptics";
 import { Artwork } from "./player-bar";
+import { CoverButton } from "./cover-button";
 import { DownloadProgress } from "./download-progress";
 import type { Idea } from "@/lib/types";
 
@@ -151,19 +152,21 @@ export function noteTracks(idea: Pick<Idea, "id" | "media">, details?: MusicTrac
         src: m.url,
         title: d?.title || info.title,
         artist: d?.artist || info.artist,
-        // Downloaded songs: the server's copy of the cover (404s to the title tile
-        // until it has one). Uploads have none.
-        artwork: d?.artwork || (info.key ? coverUrl(m.filename) : null),
-        palette: d?.palette ?? null,
+        // A cover the owner picked, else a downloaded song's own (the server's
+        // copy; 404s to the title tile until it has one).
+        artwork: m.cover || d?.artwork || (info.key ? coverUrl(m.filename) : null),
+        palette: m.cover_palette ?? d?.palette ?? null,
         ideaId: idea.id,
       };
     });
 }
 
 /** A single playable row and save action for each song. */
-export function SongRow({ track, queue, media, compact = false, onOpen, canRemove = false, onRemoved }: {
+export function SongRow({ track, queue, media, compact = false, onOpen, canRemove = false, onRemoved, canEditCover = false }: {
   track: Track; queue: Track[]; media?: IdeaMedia; compact?: boolean;
   onOpen?: (track: Track) => void; canRemove?: boolean; onRemoved?: () => void;
+  /** The note's owner: may set, change or remove its album cover. */
+  canEditCover?: boolean;
 }) {
   const [removing, setRemoving] = useState(false);
   const player = usePlayer();
@@ -232,6 +235,7 @@ export function SongRow({ track, queue, media, compact = false, onOpen, canRemov
       </button>
       {!compact && media && (
         <div className="flex shrink-0 items-center gap-1.5">
+          {canEditCover && <CoverButton mediaId={media.id} ideaId={track.ideaId} hasCover={Boolean(media.cover)} onChanged={onRemoved} />}
           <SaveButton items={[saveItem(media)]} label={songKey ? "Save MP3" : "Save"} compact />
           {songKey && canRemove && (
             <button type="button" aria-label="Remove download" title="Remove download"
@@ -268,7 +272,7 @@ function PlaylistArtwork({ url, collection = false, large = false }: { url?: str
 }
 
 /** Download buttons for the song links in a note, then its songs, ready to play. */
-export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Pick<Idea, "id" | "content" | "media">; onOpenSong?: (track: Track) => void; playlistKey?: string }) {
+export function NoteSongs({ idea, onOpenSong, playlistKey, editCovers = false }: { idea: Pick<Idea, "id" | "content" | "media">; onOpenSong?: (track: Track) => void; playlistKey?: string; /** The viewer owns the note. */ editCovers?: boolean }) {
   const [selected, setSelected] = useState<Partial<Record<string, MusicFormat>>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [loading, setLoading] = useState<string[]>([]);
@@ -455,7 +459,7 @@ export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Pick<Idea, 
   if (songs.length === 0 && pending.length === 0 && playlists.length === 0) return null;
   return (
     <div className="space-y-2">
-      {!playlistKey && songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove={data?.can_remove ?? false} key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
+      {!playlistKey && songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove={data?.can_remove ?? false} canEditCover={editCovers} key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
       {pending}
       {playlists.map((playlist) => {
         const open = Boolean(playlistKey) || expanded.includes(playlist.key);
@@ -536,7 +540,7 @@ export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Pick<Idea, 
               ? playlist.entries.map((entry) => {
                 const index = playlistKey ? songMedia.findIndex((item) => trackInfo(item.filename).key === entry.key) : -1;
                 return index < 0 ? renderDownload(entry.key, entry.title, entry.artwork ?? playlist.artwork)
-                  : <SongRow key={entry.key} track={songs[index]} queue={playlistSongs} media={songMedia[index]} canRemove={data?.can_remove ?? false} />;
+                  : <SongRow key={entry.key} track={songs[index]} queue={playlistSongs} media={songMedia[index]} canRemove={data?.can_remove ?? false} canEditCover={editCovers} />;
               })
               : <p className="px-1 text-xs" style={{ color: "var(--muted-foreground)" }}>No downloadable tracks were found in this playlist.</p>)}
           </div>
