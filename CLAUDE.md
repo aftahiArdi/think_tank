@@ -80,7 +80,7 @@ frontend/
     ideas/capture-sheet.tsx     Bottom sheet for capturing new ideas
     ideas/flashback.tsx         "On this day" random past idea surfacer (+ Wrapped banner, days 1–7)
     ideas/prompt-card.tsx       Reflection prompt above the capture box
-    ideas/smear-caret.tsx       Cursor smear for textareas (ported from collab-hub's editor)
+    ideas/smear-caret.tsx       Cursor smear + themed text cursor for textareas (ported from collab-hub's editor)
     reflect/rewind.tsx          Rewind: full-screen swipe feed of old notes + "reply to past you" (Rewind tab)
     reflect/wrapped.tsx         Monthly Wrapped story slides
     reflect/thread.tsx          Thread inside an idea (nested replies, composer) + "in reply to" link
@@ -219,3 +219,11 @@ When changing one of these machines, change the reducer, then re-run its checker
 ## Personal reliability experiments
 
 Start with the [ranked handoff](docs/superpowers/plans/2026-12-05-personal-reliability-handoff.md). The [synthetic lab](bench/personal-lab/README.md) includes repeatable tests and the measurements behind the storage and scaling decisions.
+
+## Themed cursors (2026-12-07)
+
+Each theme has a text-cursor + smear style and its own mouse pointers. Settings → **Themed cursor** (per device, `localStorage["tt-themed-caret"] = "0"` means off) brings back the plain cursor, the original smear and the system pointers.
+
+- `frontend/lib/caret-styles.ts`: 7 styles (soft, glow, terminal, pixel, ink, chalk, hard) and `THEME_CARET`, typed `Record<ThemeName, …>` so a new theme must be given one. Tests: `npm run test:caret`.
+- `components/ideas/smear-caret.tsx`: trail per style; on a mouse/trackpad device the native caret is hidden (`caret-color: transparent`) and `.tt-caret` is drawn in the same frame as the edit, blinking in CSS (`globals.css`). On touch the native caret stays, in the accent colour.
+- `frontend/lib/pointer-images.ts` + `components/theme/cursor-themer.tsx`: arrow / hand / I-beam per theme (`THEME_POINTER`: standard, slim, halo, pixel, analog, gilded, stripes, glass, angular, chalk), SVG rasterised to PNG 1x/2x on theme change and set as `--tt-cur-*` on `<html data-tt-cursor>`. The OS draws them, so no lag. Drawn here: diinki's theme repos ship no pointer sets. Tests: `npm run test:pointers`.
