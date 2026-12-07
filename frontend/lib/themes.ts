@@ -56,7 +56,7 @@ export const THEMES: ThemeInfo[] = [
   { name: "retroism", label: "Retroism", bg: "#77baae", card: "#d8d8d8", accent: "#207874", group: "Retro", light: true, by: { name: "diinki", url: "https://github.com/diinki/linux-retroism" }, style: "pixel", pointer: "pixel" },
   { name: "retroism-dark", label: "Retro Dark", bg: "#14302c", card: "#2e2e31", accent: "#4cc4ba", group: "Retro", by: { name: "diinki", url: "https://github.com/diinki/linux-retroism" }, style: "terminal", pointer: "pixel" },
   { name: "aero", label: "Aero", bg: "#e9f6ff", card: "#fbfeff", accent: "#1478b6", group: "Retro", light: true, style: "glow", pointer: "glass" },
-  { name: "aero-pool", label: "Aero Pool", bg: "#10382c", card: "#17463a", accent: "#6ff2c4", group: "Retro", art: "/themes/aero-pool.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" }, style: "glow", pointer: "glass" },
+  { name: "aero-pool", label: "Aero Pool", bg: "#0b1f33", card: "#12304a", accent: "#5cc8f0", group: "Retro", style: "glow", pointer: "glass" },
   { name: "balatro", label: "Balatro", bg: "#1b3a31", card: "#2a3437", accent: "#fe5f55", group: "Games", style: "pixel", pointer: "pixel" },
   { name: "brutalist", label: "Brutalist", bg: "#f3eedd", card: "#ffffff", accent: "#00c2cb", group: "Minimal", light: true, style: "hard", pointer: "standard" },
   { name: "neumorphic", label: "Neumorphic", bg: "#e6e9ef", card: "#e6e9ef", accent: "#3b5bdb", group: "Minimal", light: true, style: "soft", pointer: "standard" },

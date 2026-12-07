@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { THEMES } from "../lib/themes";
 
@@ -71,6 +71,6 @@ for (const name of ALL.filter((n) => !PLAIN_FONT.includes(n))) {
 }
 test("every font file a theme names exists", () => {
   for (const m of css.matchAll(/url\((\/themes\/fonts\/[^)]+)\)/g)) {
-    assert.ok(require("node:fs").existsSync(join(root, "public", m[1])), m[1]);
+    assert.ok(existsSync(join(root, "public", m[1])), m[1]);
   }
 });
