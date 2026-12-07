@@ -116,7 +116,7 @@ function ReplyComposer({ text, setText, send, close }: {
           }}
           rows={3}
           placeholder="How do you see this now?"
-          className="w-full resize-none bg-transparent px-2.5 py-2 text-[15px] leading-relaxed outline-none focus-visible:outline-none"
+          className="tt-bare-input w-full resize-none bg-transparent px-2.5 py-2 text-[15px] leading-relaxed outline-none focus-visible:outline-none"
           style={{ color: "var(--foreground)", outline: "none" }}
         />
         <SmearCaret textareaRef={ref} />

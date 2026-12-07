@@ -112,7 +112,7 @@ export function WriteRoom({ onClose, onSave }: WriteRoomProps) {
             aria-label="Your idea"
             placeholder="Just write."
             spellCheck
-            className="flex-1 w-full resize-none bg-transparent border-0 p-0 pb-[30vh] text-[21px] leading-[1.75]"
+            className="tt-bare-input flex-1 w-full resize-none bg-transparent border-0 p-0 pb-[30vh] text-[21px] leading-[1.75]"
             style={{ color: "var(--foreground)", outline: "none", scrollbarWidth: "none" }}
           />
           <SmearCaret textareaRef={ref} />

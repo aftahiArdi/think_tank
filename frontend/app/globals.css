@@ -609,3 +609,12 @@ html.tt-has-player body { padding-bottom: 76px; }
     cursor: var(--tt-cur-text);
   }
 }
+
+/* Borderless writing fields (write room, Rewind reply): the caret is the focus
+   cue, so no theme's focus ring may draw a box around them. Several themes force
+   their ring with !important, and a textarea always counts as :focus-visible. */
+:root[data-theme] .tt-bare-input:focus-visible,
+:root .tt-bare-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
