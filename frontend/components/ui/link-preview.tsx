@@ -5,13 +5,10 @@ import { ExternalLink } from "@/components/ui/external-link";
 import { useInView } from "@/lib/hooks/use-in-view";
 import { extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 
-const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
+import { linkHrefs } from "@/lib/links";
 
 function extractFirstNonYouTubeUrl(text: string): string | null {
-  URL_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = URL_REGEX.exec(text)) !== null) {
-    const url = match[0];
+  for (const url of linkHrefs(text)) {
     // A YouTube *video* has its own player card; playlists and channels get
     // a normal preview here.
     if (!/youtube\.com|youtu\.be/i.test(url) || !extractYouTubeVideoId(url)) return url;

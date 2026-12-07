@@ -419,6 +419,7 @@ def get_conn():
     conn.execute("PRAGMA cache_size=-16000")   # 16MB page cache per connection
     conn.execute("PRAGMA temp_store=MEMORY")   # temp tables in RAM
     conn.execute("PRAGMA foreign_keys=ON")
+    _links.register(conn)  # tt_has_link() for links.link_sql()
     return conn
 
 

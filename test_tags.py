@@ -68,6 +68,7 @@ def client(tmp_path, monkeypatch):
     def make_conn():
         c = sqlite3.connect(db_path)
         c.row_factory = sqlite3.Row
+        flask_app._links.register(c)  # as get_conn does
         c.execute("PRAGMA foreign_keys=ON")
         return c
 

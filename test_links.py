@@ -11,8 +11,8 @@ import links
     ("(https://example.com/x), and http://foo.org/bar!", ["https://example.com/x", "http://foo.org/bar"]),
     ("https://a.com https://a.com https://b.com", ["https://a.com", "https://b.com"]),
     ('<a href="https://q.com/z">', ["https://q.com/z"]),
-    ("www.example.com and example.com", []),
-    ("HTTPS://SHOUTY.COM", []),  # the app doesn't underline these either
+    ("www.example.com and example.com", ["https://www.example.com", "https://example.com"]),
+    ("HTTPS://SHOUTY.COM", ["HTTPS://SHOUTY.COM"]),
     ("https://", []),
     ("", []),
     (None, []),
@@ -42,8 +42,23 @@ def test_link_kind(url, kind):
 
 def test_sql_matches_the_same_notes_as_python():
     conn = sqlite3.connect(":memory:")
+    links.register(conn)
     conn.execute("CREATE TABLE ideas (id INTEGER PRIMARY KEY, content TEXT)")
-    texts = ["see https://x.com", "plain", "www.x.com", "HTTPS://X.COM", "a http://y.org b", None, ""]
+    texts = ["see https://x.com", "plain", "www.x.com", "HTTPS://X.COM", "a http://y.org b", None, "",
+             "psychonautwiki.org", "README.md", "mail a@b.com"]
     conn.executemany("INSERT INTO ideas (content) VALUES (?)", [(t,) for t in texts])
     got = [r[0] for r in conn.execute(f"SELECT content FROM ideas i WHERE {links.link_sql('i')} ORDER BY id")]
     assert got == [t for t in texts if links.has_link(t)]
+
+
+# --- The same cases the frontend's lib/links.ts is tested against ---
+import json as _json
+import os as _os
+
+_CASES = _json.load(open(_os.path.join(_os.path.dirname(__file__), 'frontend', 'verify', 'link-cases.json')))
+
+
+def test_shared_link_cases_match_the_frontend():
+    for case in _CASES:
+        assert links.extract_links(case['text']) == case['links'], case['text']
+        assert links.has_link(case['text']) == bool(case['links']), case['text']

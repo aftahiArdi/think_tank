@@ -1,5 +1,6 @@
 "use client";
 
+import { findLinks } from "@/lib/links";
 import { PromptLine } from "@/components/ideas/prompt-line";
 import { memo, useMemo, useState } from "react";
 import Link from "next/link";
@@ -32,7 +33,6 @@ interface IdeaCardProps {
   highlight?: string[];
 }
 
-const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
 
 // Referentially stable so IdeaCard's useMemo doesn't re-run every render when no
 // highlight terms are passed.
@@ -70,18 +70,16 @@ function highlightText(text: string, terms: string[], keyPrefix: string) {
 function linkify(text: string, terms: string[] = EMPTY_HIGHLIGHT) {
   const parts: React.ReactNode[] = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  URL_REGEX.lastIndex = 0;
-  while ((match = URL_REGEX.exec(text)) !== null) {
-    if (match.index > last) {
-      parts.push(...highlightText(text.slice(last, match.index), terms, `h${last}`));
+  for (const link of findLinks(text)) {
+    if (link.start > last) {
+      parts.push(...highlightText(text.slice(last, link.start), terms, `h${last}`));
     }
     parts.push(
-      <ExternalLink key={match.index} href={match[0]} inCard className="underline" style={{ color: "var(--primary, #6366f1)" }}>
-        {match[0]}
+      <ExternalLink key={link.start} href={link.href} inCard className="underline" style={{ color: "var(--primary, #6366f1)" }}>
+        {link.text}
       </ExternalLink>
     );
-    last = match.index + match[0].length;
+    last = link.end;
   }
   if (last < text.length) {
     parts.push(...highlightText(text.slice(last), terms, `h${last}`));

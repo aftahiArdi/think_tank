@@ -1,0 +1,23 @@
+[
+  { "text": "psychonautwiki.org", "links": ["https://psychonautwiki.org"] },
+  { "text": "check psychonautwiki.org/wiki/LSD.", "links": ["https://psychonautwiki.org/wiki/LSD"] },
+  { "text": "www.example.com is nice", "links": ["https://www.example.com"] },
+  { "text": "HTTPS://Example.com/A", "links": ["HTTPS://Example.com/A"] },
+  { "text": "https://example.com/x, then", "links": ["https://example.com/x"] },
+  { "text": "https://en.wikipedia.org/wiki/Mercury_(planet)", "links": ["https://en.wikipedia.org/wiki/Mercury_(planet)"] },
+  { "text": "(see example.com)", "links": ["https://example.com"] },
+  { "text": "sub.domain.co.uk/path?q=1#top", "links": ["https://sub.domain.co.uk/path?q=1#top"] },
+  { "text": "youtube.com/watch?v=dQw4w9WgXcQ", "links": ["https://youtube.com/watch?v=dQw4w9WgXcQ"] },
+  { "text": "about.me/ardi and github.io", "links": ["https://about.me/ardi", "https://github.io"] },
+  { "text": "two: a.com b.org", "links": ["https://a.com", "https://b.org"] },
+  { "text": "same twice https://x.com https://x.com", "links": ["https://x.com"] },
+  { "text": "mail me at someone@example.com", "links": [] },
+  { "text": "README.md, app.py and node.js", "links": [] },
+  { "text": "e.g. this, i.e. that, etc.", "links": [] },
+  { "text": "version 1.2.3 is out", "links": [] },
+  { "text": "done.It was fine", "links": [] },
+  { "text": "go do.it now", "links": [] },
+  { "text": "example.community is not a tld", "links": [] },
+  { "text": "path/to/file.com.txt", "links": [] },
+  { "text": "http://", "links": [] }
+]

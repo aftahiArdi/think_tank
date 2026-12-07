@@ -1,4 +1,5 @@
 "use client";
+import { findLinks } from "@/lib/links";
 import { trackView } from "@/lib/track-view";
 
 import { PromptLine } from "@/components/ideas/prompt-line";
@@ -56,22 +57,18 @@ function fallbackCopy(text: string) {
   document.body.removeChild(ta);
 }
 
-const URL_REGEX = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
-
 function linkify(text: string) {
   const parts: React.ReactNode[] = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  URL_REGEX.lastIndex = 0;
-  while ((match = URL_REGEX.exec(text)) !== null) {
-    if (match.index > last) parts.push(text.slice(last, match.index));
+  for (const link of findLinks(text)) {
+    if (link.start > last) parts.push(text.slice(last, link.start));
     parts.push(
-      <a key={match.index} href={match[0]} target="_blank" rel="noopener noreferrer"
+      <a key={link.start} href={link.href} target="_blank" rel="noopener noreferrer"
         className="underline break-all" style={{ color: "var(--primary)" }}>
-        {match[0]}
+        {link.text}
       </a>
     );
-    last = match.index + match[0].length;
+    last = link.end;
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;

@@ -8,21 +8,21 @@ ROWS = [
     ("recipe https://cooking.example/pasta", "2026-03-01 10:00:00"),   # 1
     ("pasta night, no link", "2026-03-02 10:00:00"),                    # 2
     ("song https://music.youtube.com/watch?v=x", "2026-03-03 10:00:00"),  # 3
-    ("www.notalink.com pasta", "2026-03-04 10:00:00"),                  # 4
+    ("www.alsoalink.com pasta", "2026-03-04 10:00:00"),                 # 4 (bare domains count)
     ("pasta place http://pasta.example", "2026-03-05 10:00:00"),       # 5
 ]
 
 
 def test_links_alone_lists_notes_with_links_newest_first(client):
     seed(client, ROWS)
-    assert ids_of(client.get("/ideas?links=1")) == [5, 3, 1]
+    assert ids_of(client.get("/ideas?links=1")) == [5, 4, 3, 1]
 
 
 def test_links_combine_with_words(client):
     seed(client, ROWS)
-    assert sorted(ids_of(client.get("/ideas/search?q=pasta&links=1"))) == [1, 5]
+    assert sorted(ids_of(client.get("/ideas/search?q=pasta&links=1"))) == [1, 4, 5]
     res = client.get("/ideas/search?q=pasta&links=1").get_json()
-    assert res["total"] == 2
+    assert res["total"] == 3
 
 
 def test_links_combine_with_a_tag(client):

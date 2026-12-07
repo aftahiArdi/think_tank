@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { findLinks } from "@/lib/links";
 import { notFound } from "next/navigation";
 import { Download, FileText, Mic, Music } from "lucide-react";
 import { cache } from "react";
@@ -52,20 +53,17 @@ function written(stamp: string) {
   return Number.isNaN(d.getTime()) ? stamp : when.format(d);
 }
 
-const URL_RE = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
-
-/** Text with http(s) links made clickable. React escapes everything else. */
+/** Text with links made clickable (lib/links.ts). React escapes everything else. */
 function Linked({ text }: { text: string }) {
   const parts: React.ReactNode[] = [];
   let last = 0;
-  for (const m of text.matchAll(URL_RE)) {
-    const i = m.index ?? 0;
-    if (i > last) parts.push(text.slice(last, i));
+  for (const link of findLinks(text)) {
+    if (link.start > last) parts.push(text.slice(last, link.start));
     parts.push(
-      <a key={i} href={m[0]} target="_blank" rel="noopener noreferrer nofollow ugc"
-        className="underline underline-offset-2 break-all">{m[0]}</a>,
+      <a key={link.start} href={link.href} target="_blank" rel="noopener noreferrer nofollow ugc"
+        className="underline underline-offset-2 break-all">{link.text}</a>,
     );
-    last = i + m[0].length;
+    last = link.end;
   }
   if (last < text.length) parts.push(text.slice(last));
   return <>{parts}</>;
