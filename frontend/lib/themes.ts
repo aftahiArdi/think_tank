@@ -1,5 +1,5 @@
 // Every theme, once: Settings and the About page both read this list.
-import type { ThemeName } from "@/lib/types";
+import type { ThemeName } from "./types";
 
 export type ThemeGroup = "Minimal" | "Code" | "Retro" | "Games" | "Art";
 export interface ThemeInfo {
