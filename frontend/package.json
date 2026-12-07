@@ -18,7 +18,8 @@
     "test:recover": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-recover verify/test-recover.ts && node --test /tmp/tt-recover/verify/test-recover.js",
     "test:cat": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-cat verify/test-cat.ts && node --test /tmp/tt-cat/verify/test-cat.js",
     "test:stickers": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-stickers verify/test-stickers.ts && node --test /tmp/tt-stickers/verify/test-stickers.js",
-    "test:caret": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-caret verify/test-caret-styles.ts && node --test /tmp/tt-caret/verify/test-caret-styles.js"
+    "test:caret": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-caret verify/test-caret-styles.ts && node --test /tmp/tt-caret/verify/test-caret-styles.js",
+    "test:pointers": "tsc --target es2022 --module commonjs --moduleResolution node --esModuleInterop --strict --skipLibCheck --types node --outDir /tmp/tt-pointers verify/test-pointers.ts && node --test /tmp/tt-pointers/verify/test-pointers.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

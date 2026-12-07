@@ -20,18 +20,16 @@ export interface CaretStyle {
   head: number;
   tail: number;
   maxTrail: number;
-  /** The light touch on the mouse pointers. */
-  pointer: "standard" | "pixel" | "slim" | "halo";
 }
 
 export const CARET_STYLES: Record<CaretStyleId, CaretStyle> = {
-  soft:     { caret: "bar",   width: 2,   blink: "smooth", glow: 0, trail: "fade",  head: 60, tail: 28, maxTrail: 140, pointer: "standard" },
-  glow:     { caret: "bar",   width: 2.5, blink: "smooth", glow: 9, trail: "fade",  head: 50, tail: 20, maxTrail: 180, pointer: "halo" },
-  terminal: { caret: "block", width: 0,   blink: "hard",   glow: 5, trail: "scan",  head: 64, tail: 30, maxTrail: 140, pointer: "standard" },
-  pixel:    { caret: "bar",   width: 4,   blink: "hard",   glow: 0, trail: "pixel", head: 64, tail: 30, maxTrail: 120, pointer: "pixel" },
-  ink:      { caret: "bar",   width: 1.5, blink: "smooth", glow: 0, trail: "taper", head: 56, tail: 24, maxTrail: 160, pointer: "slim" },
-  chalk:    { caret: "bar",   width: 2.5, blink: "smooth", glow: 0, trail: "chalk", head: 56, tail: 26, maxTrail: 140, pointer: "standard" },
-  hard:     { caret: "bar",   width: 3,   blink: "none",   glow: 0, trail: "cut",   head: 90, tail: 42, maxTrail: 100, pointer: "standard" },
+  soft:     { caret: "bar",   width: 2,   blink: "smooth", glow: 0, trail: "fade",  head: 60, tail: 28, maxTrail: 140 },
+  glow:     { caret: "bar",   width: 2.5, blink: "smooth", glow: 9, trail: "fade",  head: 50, tail: 20, maxTrail: 180 },
+  terminal: { caret: "block", width: 0,   blink: "hard",   glow: 5, trail: "scan",  head: 64, tail: 30, maxTrail: 140 },
+  pixel:    { caret: "bar",   width: 4,   blink: "hard",   glow: 0, trail: "pixel", head: 64, tail: 30, maxTrail: 120 },
+  ink:      { caret: "bar",   width: 1.5, blink: "smooth", glow: 0, trail: "taper", head: 56, tail: 24, maxTrail: 160 },
+  chalk:    { caret: "bar",   width: 2.5, blink: "smooth", glow: 0, trail: "chalk", head: 56, tail: 26, maxTrail: 140 },
+  hard:     { caret: "bar",   width: 3,   blink: "none",   glow: 0, trail: "cut",   head: 90, tail: 42, maxTrail: 100 },
 };
 
 export const THEME_CARET: Record<ThemeName, CaretStyleId> = {

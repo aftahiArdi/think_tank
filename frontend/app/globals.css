@@ -597,3 +597,15 @@ html.tt-has-player body { padding-bottom: 76px; }
 @keyframes tt-caret-smooth { 0%, 100% { opacity: var(--tt-caret-on, 1); } 50% { opacity: 0; } }
 @keyframes tt-caret-hard { 0% { visibility: visible; } 50% { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .tt-caret { animation: none !important; } }
+
+/* Themed mouse pointers (components/theme/cursor-themer.tsx). Only set with a
+   mouse/trackpad and "Themed cursor" on; otherwise the system pointers stay. */
+@media (pointer: fine) {
+  html[data-tt-cursor], html[data-tt-cursor] body { cursor: var(--tt-cur-arrow); }
+  html[data-tt-cursor] :is(a[href], button:not(:disabled), [role="button"], [role="tab"], [role="menuitem"], [role="switch"], label, summary, select, .cursor-pointer) {
+    cursor: var(--tt-cur-hand);
+  }
+  html[data-tt-cursor] :is(textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"], [type="color"]), [contenteditable="true"]) {
+    cursor: var(--tt-cur-text);
+  }
+}

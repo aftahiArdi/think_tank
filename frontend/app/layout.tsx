@@ -2,6 +2,7 @@ import { PendingSaveRunner } from "@/components/ideas/save-shared-note";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { startupImages } from "@/lib/splash";
+import { CursorThemer } from "@/components/theme/cursor-themer";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { BiometricGate } from "@/components/auth/biometric-gate";
 import { SyncStatus } from "@/components/layout/sync-status";
@@ -69,6 +70,7 @@ export default function RootLayout({
             <PlayerBar />
             <PendingSaveRunner />
             <RetroCat />
+            <CursorThemer />
           </Providers>
           <Toaster
             position="top-center"
