@@ -54,3 +54,15 @@ test("outline of crossed corners keeps the extremes", () => {
   const out = hull([[0, 0], [10, 10], [10, 0], [0, 10], [5, 5]]);
   assert.strictEqual(out.length, 4);
 });
+test("tuned springs keep their own trail cap and still land", () => {
+  const tune = { head: 90, tail: 40, maxTrail: 60 };
+  const c = rest(caret(0, 0));
+  for (let i = 0; i < 10; i++) {
+    step(c, caret(1500, 0), 16.7, tune);
+    assert.ok(length(c) <= 62 + 1e-6, `${length(c)}`);
+  }
+  const d = rest(caret(0, 0));
+  let landed = false;
+  for (let t = 0; t < 300 && !landed; t += 1000 / 60) landed = step(d, caret(100, 0), 1000 / 60, tune);
+  assert.ok(landed);
+});

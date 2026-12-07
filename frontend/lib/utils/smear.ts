@@ -29,8 +29,12 @@ const centre = (pts: { x: number; y: number }[]): Pt => [
   pts.reduce((s, p) => s + p.y, 0) / pts.length,
 ];
 
+/** Per-theme spring speeds and trail cap; anything left out keeps the default. */
+export interface Tune { head?: number; tail?: number; maxTrail?: number }
+
 /** Advance the corners by `ms`. Returns true once they have landed. */
-export function step(corners: Corner[], target: Pt[], ms: number): boolean {
+export function step(corners: Corner[], target: Pt[], ms: number, tune: Tune = {}): boolean {
+  const head = tune.head ?? HEAD, tail = tune.tail ?? TAIL, maxTrail = tune.maxTrail ?? MAX_TRAIL;
   const t = ms / 1000;
   const goal = centre(target.map(([x, y]) => ({ x, y })));
   const from = centre(corners);
@@ -40,7 +44,7 @@ export function step(corners: Corner[], target: Pt[], ms: number): boolean {
   const span = Math.max(...lead.map(Math.abs)) || 1;
   let landed = true;
   corners.forEach((c, i) => {
-    const w = TAIL + ((HEAD - TAIL) * (lead[i] / span + 1)) / 2;
+    const w = tail + ((head - tail) * (lead[i] / span + 1)) / 2;
     const [tx, ty] = target[i];
     [c.x, c.vx] = spring(c.x, c.vx, tx, w, t);
     [c.y, c.vy] = spring(c.y, c.vy, ty, w, t);
@@ -49,7 +53,7 @@ export function step(corners: Corner[], target: Pt[], ms: number): boolean {
   // Cap the stretch, measured from the corner that is furthest along. (Capping
   // each corner's own distance would squash a long jump into a short block.)
   const left = corners.map((c, i) => Math.hypot(c.x - target[i][0], c.y - target[i][1]));
-  const limit = Math.min(...left) + MAX_TRAIL;
+  const limit = Math.min(...left) + maxTrail;
   corners.forEach((c, i) => {
     if (left[i] <= limit) return;
     const k = limit / left[i];
