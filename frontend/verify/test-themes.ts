@@ -11,18 +11,22 @@ const css = [globals, ...[...globals.matchAll(/@import "\.\/(themes[\w-]*\.css)"
 // Light or dark comes from each theme's entry in lib/themes.ts.
 const DARK = THEMES.filter((t) => !t.light).map((t) => t.name as string);
 const LIGHT = THEMES.filter((t) => t.light).map((t) => t.name as string);
-// Known gaps in the original themes, left as they look today (2026-12-07): their
-// grey secondary text is below 4.5:1 (2.85-4.08), and Glass Modern's cards are
-// see-through (rgba), which can't be measured as one colour. Every other theme,
-// and every theme added from now on, gets the full checks. Don't add to this list.
-const KNOWN_GAPS = ["glass-modern", "midnight", "moonlight", "warm-charcoal", "nord", "forest", "soft-neutral"];
 
+/** rgba(...) laid over the theme's background, as the eye sees it. */
+function solid(c: string, under: string): string {
+  const m = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+))?\s*\)$/);
+  if (!m) return c;
+  const a = m[4] === undefined ? 1 : Number(m[4]);
+  return "#" + [1, 2, 3].map((i) => Math.round(Number(m[i]) * a + parseInt(under.slice(2 * i - 1, 2 * i + 1), 16) * (1 - a)).toString(16).padStart(2, "0")).join("");
+}
 function vars(name: string): Record<string, string> {
   // Every block for exactly this theme (with or without :root), merged in order,
   // so a later override wins as it does in the browser.
   const blocks = [...css.matchAll(new RegExp(`\\n(?::root)?\\[data-theme="${name}"\\] \\{([^}]*)\\}`, "g"))].map((m) => m[1]);
   assert.ok(blocks.some((b) => b.includes("--background:")), `${name} has no colour block`);
-  return Object.fromEntries(blocks.flatMap((b) => [...b.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])));
+  const v: Record<string, string> = Object.fromEntries(blocks.flatMap((b) => [...b.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])));
+  for (const k of Object.keys(v)) v[k] = solid(v[k], v.background);
+  return v;
 }
 function lum(hex: string): number {
   assert.match(hex, /^#[0-9a-f]{6}$/);
@@ -35,14 +39,14 @@ const contrast = (a: string, b: string) => {
   return (x + 0.05) / (y + 0.05);
 };
 
-for (const name of DARK.filter((n) => !KNOWN_GAPS.includes(n))) {
+for (const name of DARK) {
   test(`${name} is dark`, () => {
     const v = vars(name);
     for (const k of ["background", "card", "popover"]) assert.ok(lum(v[k]) < 0.06, `${k} ${v[k]} is too light`);
   });
 }
 for (const name of [...DARK, ...LIGHT]) {
-  if (!KNOWN_GAPS.includes(name)) test(`${name} is readable`, () => {
+  test(`${name} is readable`, () => {
     const v = vars(name);
     for (const [a, b] of [["foreground", "background"], ["card-foreground", "card"], ["muted-foreground", "card"],
       ["muted-foreground", "background"], ["muted-foreground", "muted"], ["primary-foreground", "primary"]]) {

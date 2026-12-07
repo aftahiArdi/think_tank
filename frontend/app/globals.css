@@ -101,7 +101,7 @@
   --secondary: #f0ede8;
   --secondary-foreground: #1a1a1a;
   --muted: #f0ede8;
-  --muted-foreground: #999999;
+  --muted-foreground: #6a6a6a;
   --accent: #f0ede8;
   --accent-foreground: #1a1a1a;
   --destructive: #ef4444;
@@ -128,7 +128,7 @@
   --secondary: rgba(255, 255, 255, 0.08);
   --secondary-foreground: #e0e0e0;
   --muted: rgba(255, 255, 255, 0.08);
-  --muted-foreground: #888888;
+  --muted-foreground: #8c8c8c;
   --accent: #a78bfa;
   --accent-foreground: #0f0f1a;
   --destructive: #ef4444;
@@ -155,7 +155,7 @@
   --secondary: #21262d;
   --secondary-foreground: #e6edf3;
   --muted: #21262d;
-  --muted-foreground: #7d8590;
+  --muted-foreground: #878f99;
   --accent: #21262d;
   --accent-foreground: #e6edf3;
   --destructive: #ef4444;
@@ -178,7 +178,7 @@
   --secondary: #313244;
   --secondary-foreground: #cdd6f4;
   --muted: #313244;
-  --muted-foreground: #6c7086;
+  --muted-foreground: #9a9cac;
   --accent: #313244;
   --accent-foreground: #cdd6f4;
   --destructive: #f38ba8;
@@ -201,7 +201,7 @@
   --secondary: #252422;
   --secondary-foreground: #eeede9;
   --muted: #252422;
-  --muted-foreground: #78746d;
+  --muted-foreground: #8f8c86;
   --accent: #252422;
   --accent-foreground: #eeede9;
   --destructive: #ef4444;
@@ -224,7 +224,7 @@
   --secondary: #2e3347;
   --secondary-foreground: #cdd6f4;
   --muted: #2e3347;
-  --muted-foreground: #7480a0;
+  --muted-foreground: #949db6;
   --accent: #2e3347;
   --accent-foreground: #cdd6f4;
   --destructive: #f38ba8;
@@ -247,7 +247,7 @@
   --secondary: #1e2d28;
   --secondary-foreground: #d4e8df;
   --muted: #1e2d28;
-  --muted-foreground: #6b8c7e;
+  --muted-foreground: #7b998c;
   --accent: #1e2d28;
   --accent-foreground: #d4e8df;
   --destructive: #ef4444;
