@@ -762,6 +762,8 @@ def _track(conn, idea_id, key, output_format):
                 palette = json.loads(row[7])
             except ValueError:
                 pass
+        import covers
+        palette = covers.custom_palette(done[0]) or palette  # a cover the owner picked
         # Only ever the server's own copy: a remote cover URL would tell Google
         # or Spotify who is looking at which song.
         track.update(status='ready', progress=1, url=f'/api/flask/uploads/{done[0]}',
@@ -779,8 +781,9 @@ def _track(conn, idea_id, key, output_format):
 
 
 def cover_url(song_filename):
-    from urllib.parse import quote
-    return f'/api/flask/music/cover/{quote(song_filename)}'
+    """The cover's address, new whenever it changes (covers.py)."""
+    import covers
+    return covers.url(song_filename)
 
 
 @bp.route('/music/cover/<path:filename>', methods=['GET'])
@@ -875,8 +878,10 @@ def music_remove(idea_id):
             conn.commit()
         finally:
             conn.close()
+        import covers
         for name in unreferenced:
-            for root, relative in [('uploads', name), (COVER_DIR, name + '.jpg')]:
+            covers.remove_all(name)
+            for root, relative in [('uploads', name)]:
                 path = safe_join(root, relative)
                 if not path:
                     continue

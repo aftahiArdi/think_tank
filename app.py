@@ -946,6 +946,7 @@ for _ext, _type in (('.m4a', 'audio/mp4'), ('.flac', 'audio/flac'), ('.wav', 'au
     _mimetypes.add_type(_type, _ext)
 
 
+import covers as _covers  # noqa: E402  album covers on audio
 import links as _links  # noqa: E402  one rule for "this note has a link"
 
 
@@ -1123,6 +1124,7 @@ def list_ideas():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -1319,6 +1321,7 @@ def search_ideas_text():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -1418,6 +1421,7 @@ def ideas_by_date():
             media_by_idea.setdefault(m['idea_id'], []).append({
                 'id': m['id'],
                 'filename': m['filename'],
+                **_covers.fields(m['filename'], m['media_type']),
                 'media_type': m['media_type'],
                 'file_size': m['file_size'],
                 'url': f"/api/flask/uploads/{m['filename']}",
@@ -1497,6 +1501,7 @@ def random_idea():
             {
                 'id': m['id'],
                 'filename': m['filename'],
+                **_covers.fields(m['filename'], m['media_type']),
                 'media_type': m['media_type'],
                 'file_size': m['file_size'],
                 'url': f"/api/flask/uploads/{m['filename']}",
@@ -1593,6 +1598,7 @@ def on_this_day():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}",
@@ -1656,6 +1662,7 @@ def starred_ideas():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}",
@@ -1758,6 +1765,7 @@ def _fetch_ideas_by_ids(cursor, user_id, ids):
             media_by_idea.setdefault(m['idea_id'], []).append({
                 'id': m['id'],
                 'filename': m['filename'],
+                **_covers.fields(m['filename'], m['media_type']),
                 'media_type': m['media_type'],
                 'file_size': m['file_size'],
                 'url': f"/api/flask/uploads/{m['filename']}",
@@ -2904,6 +2912,7 @@ def get_idea(idea_id):
         media = [{
             'id': m['id'],
             'filename': m['filename'],
+            **_covers.fields(m['filename'], m['media_type']),
             'media_type': m['media_type'],
             'file_size': m['file_size'],
             'url': f"/api/flask/uploads/{m['filename']}"
@@ -2989,12 +2998,11 @@ def delete_idea(idea_id):
         conn.commit()
         conn.close()
 
-        from music import _cover_path  # music imports app, so not at module level
         for filename in media_files:
-            # A downloaded song also has a cover image beside it.
-            for filepath in (os.path.join('uploads', filename), _cover_path(filename)):
-                if os.path.exists(filepath):
-                    os.remove(filepath)
+            filepath = os.path.join('uploads', filename)
+            if os.path.exists(filepath):
+                os.remove(filepath)
+            _covers.remove_all(filename)  # a song's or a picked cover, with its extras
 
         return jsonify({'message': 'Idea deleted.'}), 200
     except Exception as e:
@@ -3033,6 +3041,7 @@ def star_idea(idea_id):
         media = [{
             'id': m['id'],
             'filename': m['filename'],
+            **_covers.fields(m['filename'], m['media_type']),
             'media_type': m['media_type'],
             'file_size': m['file_size'],
             'url': f"/api/flask/uploads/{m['filename']}"
@@ -3431,6 +3440,7 @@ def get_feed():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -3551,6 +3561,7 @@ def get_feed_idea(idea_id):
         media = [{
             'id': m['id'],
             'filename': m['filename'],
+            **_covers.fields(m['filename'], m['media_type']),
             'media_type': m['media_type'],
             'file_size': m['file_size'],
             'url': f"/api/flask/uploads/{m['filename']}"
@@ -3663,6 +3674,7 @@ def get_starred_feed_posts():
                 media_by_idea.setdefault(m['idea_id'], []).append({
                     'id': m['id'],
                     'filename': m['filename'],
+                    **_covers.fields(m['filename'], m['media_type']),
                     'media_type': m['media_type'],
                     'file_size': m['file_size'],
                     'url': f"/api/flask/uploads/{m['filename']}"
@@ -4179,6 +4191,8 @@ def set_idea_tags(idea_id):
 # YouTube Music downloads (music.py). Imported last: it reads helpers above.
 from music import bp as _music_bp  # noqa: E402
 app.register_blueprint(_music_bp)
+from covers import bp as _covers_bp  # noqa: E402  album covers on audio
+app.register_blueprint(_covers_bp)
 app.register_blueprint(stickers.bp)
 from previews import bp as _previews_bp  # noqa: E402
 app.register_blueprint(_previews_bp)

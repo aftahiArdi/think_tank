@@ -157,8 +157,10 @@ def public_note(token):
             if kind == 'song':
                 label = re.sub(r'\.(m4a|mp3)$', '', original or '')
                 artist, _, title = label.partition(' - ')
-                item.update(title=title or label, artist=artist if title else None,
-                            cover=os.path.isfile(os.path.join('uploads', '.covers', filename + '.jpg')))
+                item.update(title=title or label, artist=artist if title else None)
+            if kind in ('song', 'voice'):
+                # Any audio may have a cover: a song's own or one the owner picked.
+                item['cover'] = os.path.isfile(os.path.join('uploads', '.covers', filename + '.jpg'))
             media.append(item)
         thread = []
         if note[3]:
@@ -317,11 +319,8 @@ def save_public_note(token):
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 shutil.copyfile(os.path.join('uploads', filename), target)
                 copied.append(target)
-                cover = os.path.join('uploads', '.covers', filename + '.jpg')
-                if os.path.isfile(cover):
-                    os.makedirs(os.path.dirname(os.path.join('uploads', '.covers', stored)), exist_ok=True)
-                    shutil.copyfile(cover, os.path.join('uploads', '.covers', stored + '.jpg'))
-                    copied.append(os.path.join('uploads', '.covers', stored + '.jpg'))
+                import covers
+                copied.extend(covers.copy(filename, stored))  # its cover and colours, if any
                 conn.execute('INSERT INTO idea_media (idea_id, filename, original_name, media_type, file_size, '
                              'created_at) VALUES (?, ?, ?, ?, ?, ?)',
                              (new_id, stored, original, media_type, size, now))
