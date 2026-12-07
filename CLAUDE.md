@@ -241,7 +241,7 @@ With `steps(n, end)` the final "k" only appeared as the frozen last frame (fixed
 
 ## Aero aquarium (2026-12-07)
 
-Aero and Aero Pool have fish and bubbles behind the content: `.tt-aquarium` in
+Aero Pool has fish and bubbles behind the content (light Aero hides the fish and shows only 7 big glossy soap bubbles floating up, `tt-aq-float`; fish are pale aqua at night): `.tt-aquarium` in
 `app/layout.tsx` (4 fish, 7 rising bubbles, 2 mouth bubbles per fish), styled at the end of
 `app/themes-diinki.css`, fish SVGs in `public/themes/aero/`. `display:none` in every other
 theme (no animations run) and under Reduce Motion. Only `transform`/`opacity` animate; fish

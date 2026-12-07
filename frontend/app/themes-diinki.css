@@ -349,9 +349,19 @@ html.tt-ios-app:root[data-theme="aero-pool"] .tt-header{background-color:#0d2338
 @keyframes tt-aq-bob-l{from{transform:translate3d(0,-4px,0) scaleX(-1) rotate(2deg)}to{transform:translate3d(0,4px,0) scaleX(-1) rotate(-2deg)}}
 @keyframes tt-aq-puff{0%{opacity:0;transform:translate3d(0,0,0) scale(.4)}8%{opacity:.9}60%{opacity:0;transform:translate3d(6px,-34px,0) scale(1.1)}100%{opacity:0;transform:translate3d(6px,-34px,0)}}
 @keyframes tt-aq-rise{0%{opacity:0;transform:translate3d(0,0,0)}10%{opacity:.85}50%{transform:translate3d(6px,-30vh,0)}85%{opacity:.6}100%{opacity:0;transform:translate3d(-4px,-58vh,0)}}
-:root[data-theme="aero"] .tt-aquarium{opacity:.6}
 :root[data-theme="aero-pool"] .tt-aquarium{opacity:.55}
-:root[data-theme="aero"] .tt-aquarium :is(u,s){border-color:rgba(40,140,205,.55);background:radial-gradient(circle at 35% 30%,#fff 0 24%,rgba(255,255,255,.35) 45%,rgba(90,180,240,.22))}
+/* Aero (light): no fish; big glossy soap bubbles drift up through the sky */
+:root[data-theme="aero"] .tt-aquarium i{display:none}
+:root[data-theme="aero"] .tt-aquarium{opacity:1}
+:root[data-theme="aero"] .tt-aquarium s{border:1px solid rgba(255,255,255,.75);background:radial-gradient(circle at 30% 26%,#fff 0 9%,rgba(255,255,255,.55) 16%,rgba(255,255,255,0) 34%),radial-gradient(circle at 70% 78%,rgba(255,255,255,.55) 0 6%,rgba(255,255,255,0) 18%),radial-gradient(circle,rgba(255,255,255,0) 56%,rgba(120,205,255,.28) 70%,rgba(255,190,235,.26) 82%,rgba(255,255,255,.6) 96%);box-shadow:0 4px 14px -6px rgba(40,130,200,.25);animation:tt-aq-float 24s linear infinite}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(1){left:6%;width:34px;height:34px;animation-delay:-3s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(2){left:22%;width:16px;height:16px;animation-duration:19s;animation-delay:-11s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(3){left:40%;width:24px;height:24px;animation-duration:28s;animation-delay:-17s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(4){left:58%;width:44px;height:44px;animation-duration:30s;animation-delay:-7s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(5){left:72%;width:14px;height:14px;animation-duration:20s;animation-delay:-14s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(6){left:84%;width:28px;height:28px;animation-duration:26s;animation-delay:-21s}
+:root[data-theme="aero"] .tt-aquarium s:nth-of-type(7){left:48%;width:12px;height:12px;animation-duration:22s;animation-delay:-1s}
+@keyframes tt-aq-float{0%{opacity:0;transform:translate3d(0,0,0)}12%{opacity:.9}35%{transform:translate3d(14px,-20vh,0)}65%{transform:translate3d(-12px,-40vh,0)}85%{opacity:.75}100%{opacity:0;transform:translate3d(6px,-58vh,0)}}
 @media (prefers-reduced-motion: reduce){.tt-aquarium{display:none!important}}
 /* Aero Pool: night fish are pale aqua (orange reads as brown on the dark water) */
 :root[data-theme="aero-pool"] .tt-aquarium :is(.f1,.f4) b{background-image:url(/themes/aero/fish-aqua.svg)}
