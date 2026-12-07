@@ -48,7 +48,7 @@ export const THEMES: ThemeInfo[] = [
   { name: "aivazovsky", label: "Aivazovsky", bg: "#0e1a22", card: "#0f1d28", accent: "#d8a94e", group: "Art", art: "/themes/orn/rus-moon.webp", by: { name: "Ivan Aivazovsky", url: "https://commons.wikimedia.org/wiki/File:Ivan_Aivazovsky_Constantinople_in_moonlight.jpg" } },
   { name: "retroism", label: "Retroism", bg: "#77baae", card: "#d8d8d8", accent: "#207874", group: "Retro", light: true, by: { name: "diinki", url: "https://github.com/diinki/linux-retroism" } },
   { name: "retroism-dark", label: "Retro Dark", bg: "#14302c", card: "#2e2e31", accent: "#4cc4ba", group: "Retro", by: { name: "diinki", url: "https://github.com/diinki/linux-retroism" } },
-  { name: "aero", label: "Aero", bg: "#041a52", card: "#0a2a66", accent: "#20d0fc", group: "Retro", art: "/themes/aero-aquarium.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" } },
+  { name: "aero", label: "Aero", bg: "#e9f6ff", card: "#fbfeff", accent: "#1478b6", group: "Retro", light: true },
   { name: "aero-pool", label: "Aero Pool", bg: "#10382c", card: "#17463a", accent: "#6ff2c4", group: "Retro", art: "/themes/aero-pool.webp", by: { name: "diinki", url: "https://github.com/diinki/diinki-aero" } },
   { name: "balatro", label: "Balatro", bg: "#1b3a31", card: "#2a3437", accent: "#fe5f55", group: "Games" },
   { name: "brutalist", label: "Brutalist", bg: "#f3eedd", card: "#ffffff", accent: "#00c2cb", group: "Minimal", light: true },

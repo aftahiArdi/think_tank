@@ -5,9 +5,9 @@ import { join } from "node:path";
 
 const root = process.cwd();
 const css = ["app/themes.css", "app/themes-diinki.css", "app/themes-artists.css", "app/themes-brutalist.css", "app/themes-neumorphic.css", "app/themes-eva.css", "app/themes-psychedelia.css", "app/themes-cassette.css", "app/themes-industrial.css", "app/themes-odyssey.css", "app/themes-te.css"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky", "neumorphic-dark", "eva", "psychedelia", "cassette", "industrial", "odyssey", "te"];
+const NEW = ["retro", "snow-leopard", "ios-6", "catppuccin", "gruvbox", "dracula", "tactical", "braun", "runner", "phantom", "void", "lookout", "antiquity", "retroism-dark", "aero-pool", "balatro", "retrofuture", "blackboard", "marigold", "willow", "durer", "aivazovsky", "neumorphic-dark", "eva", "psychedelia", "cassette", "industrial", "odyssey", "te"];
 // Light themes added since: held to the same readability, not darkness.
-const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist", "neumorphic"];
+const LIGHT = ["nier-beige", "retroism", "lilies", "haeckel", "brutalist", "neumorphic", "aero"];
 
 function vars(name: string): Record<string, string> {
   // A theme may have other one-line rules too: its colour block sets --background.
