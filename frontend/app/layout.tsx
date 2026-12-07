@@ -66,6 +66,14 @@ export default function RootLayout({
           <img src="/icon-192.png" alt="" />
           <p><b><span>think tank</span><i /></b></p>
         </div>
+        {/* Aero / Aero Pool aquarium: hidden (no animation cost) in every other theme. */}
+        <div className="tt-aquarium" aria-hidden="true">
+          <i className="f1"><b><u /><u /></b></i>
+          <i className="f2"><b><u /><u /></b></i>
+          <i className="f3"><b><u /><u /></b></i>
+          <i className="f4"><b><u /><u /></b></i>
+          <s /><s /><s /><s /><s /><s /><s />
+        </div>
         <ThemeProvider>
           <Providers>
             <BiometricGate>

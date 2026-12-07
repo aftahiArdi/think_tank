@@ -514,7 +514,7 @@ html[data-tt-style="glow"] #tt-intro p { text-shadow: 0 0 10px color-mix(in srgb
 /* terminal: the name is typed out behind a blinking block */
 html[data-tt-style="terminal"] #tt-intro img { opacity: 0; animation: tt-intro-show 0.24s steps(3, end) forwards; }
 html[data-tt-style="terminal"] #tt-intro p { opacity: 1; animation: none; }
-html[data-tt-style="terminal"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.5s steps(10, end) 0.2s forwards; }
+html[data-tt-style="terminal"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.45s steps(10, jump-start) 0.2s forwards; }
 html[data-tt-style="terminal"] #tt-intro i {
   display: block;
   position: absolute;
@@ -525,7 +525,7 @@ html[data-tt-style="terminal"] #tt-intro i {
   margin-left: 2px;
   background: var(--primary);
   box-shadow: 0 0 8px var(--primary);
-  animation: tt-intro-travel 0.5s steps(10, end) 0.2s forwards, tt-intro-blink 0.5s steps(1, end) 0.7s infinite;
+  animation: tt-intro-travel 0.45s steps(10, jump-start) 0.2s forwards, tt-intro-blink 0.5s steps(1, end) 0.65s infinite;
 }
 
 /* pixel: icon and name step in, crisp */
@@ -537,7 +537,7 @@ html[data-tt-style="pixel"] #tt-intro p { animation: tt-intro-show 0.3s steps(3,
 html[data-tt-style="ink"] #tt-intro img { opacity: 0; transform: scale(0.96); animation: tt-intro-settle 0.6s ease-out forwards; }
 @keyframes tt-intro-settle { to { opacity: 1; transform: scale(1.02); } }
 html[data-tt-style="ink"] #tt-intro p { opacity: 1; animation: none; font-weight: 600; }
-html[data-tt-style="ink"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.6s cubic-bezier(0.45, 0, 0.3, 1) 0.18s forwards; }
+html[data-tt-style="ink"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.45s cubic-bezier(0.45, 0, 0.3, 1) 0.15s forwards; }
 html[data-tt-style="ink"] #tt-intro i {
   display: block;
   position: absolute;
@@ -547,14 +547,15 @@ html[data-tt-style="ink"] #tt-intro i {
   height: 1.1em;
   background: var(--primary);
   transform: rotate(18deg);
-  animation: tt-intro-travel 0.6s cubic-bezier(0.45, 0, 0.3, 1) 0.18s forwards, tt-intro-lift 0.2s ease-out 0.78s forwards;
+  margin-left: 3px;
+  animation: tt-intro-travel 0.45s cubic-bezier(0.45, 0, 0.3, 1) 0.15s forwards, tt-intro-lift 0.2s ease-out 0.6s forwards;
 }
 @keyframes tt-intro-lift { to { opacity: 0; transform: rotate(18deg) translateY(-6px); } }
 
 /* chalk: a scratchy, stepped reveal */
 html[data-tt-style="chalk"] #tt-intro img { opacity: 0; animation: tt-intro-show 0.4s steps(5, end) forwards; }
 html[data-tt-style="chalk"] #tt-intro p { opacity: 1; animation: none; }
-html[data-tt-style="chalk"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.6s steps(14, end) 0.15s forwards; }
+html[data-tt-style="chalk"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.45s steps(14, jump-start) 0.15s forwards; }
 html[data-tt-style="chalk"] #tt-intro i {
   display: block;
   position: absolute;
@@ -565,7 +566,8 @@ html[data-tt-style="chalk"] #tt-intro i {
   border-radius: 1px;
   background: var(--foreground);
   opacity: 0.7;
-  animation: tt-intro-travel 0.6s steps(14, end) 0.15s forwards, tt-intro-lift 0.2s ease-out 0.75s forwards;
+  margin-left: 2px;
+  animation: tt-intro-travel 0.45s steps(14, jump-start) 0.15s forwards, tt-intro-lift 0.2s ease-out 0.6s forwards;
 }
 
 /* hard: everything snaps in with an offset shadow, and cuts out */

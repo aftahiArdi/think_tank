@@ -235,6 +235,19 @@ uses the theme's background, art and font, with a motion per `style` family. The
 script sets `data-tt-style` and `--tt-intro-art` from `THEMES` before paint. In the
 iPhone home-screen app it blooms from the fixed dark launch image.
 
+The typed-out styles (terminal, ink, chalk) step with `steps(n, jump-start)` and finish by
+~0.6 s, so the last letter is on screen while typing and well before the fade at 0.95 s.
+With `steps(n, end)` the final "k" only appeared as the frozen last frame (fixed 2026-12-07).
+
+## Aero aquarium (2026-12-07)
+
+Aero and Aero Pool have fish and bubbles behind the content: `.tt-aquarium` in
+`app/layout.tsx` (4 fish, 7 rising bubbles, 2 mouth bubbles per fish), styled at the end of
+`app/themes-diinki.css`, fish SVGs in `public/themes/aero/`. `display:none` in every other
+theme (no animations run) and under Reduce Motion. Only `transform`/`opacity` animate; fish
+and bubbles stay out of the header and nav bands so the blurred glass isn't re-blurred.
+Keyframes are prefixed `tt-aq-` (a bare `tt-rise` already exists in `globals.css`).
+
 ## Themed cursors (2026-12-07)
 
 Each theme has a text-cursor + smear style and its own mouse pointers. Settings → **Themed cursor** (per device, `localStorage["tt-themed-caret"] = "0"` means off) brings back the plain cursor, the original smear and the system pointers.

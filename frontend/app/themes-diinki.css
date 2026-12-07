@@ -310,3 +310,44 @@ html.tt-ios-app:root[data-theme="aero"] .tt-header{background-color:#d9effd!impo
 :root[data-theme="aero-pool"] [aria-label="Rewind"]:not(button) section p,:root[data-theme="aero-pool"] [aria-label="Rewind"]:not(button) a{color:#eaf6ff!important;text-shadow:0 1px 3px rgba(0,0,0,.5)}
 html.tt-ios-app:root[data-theme="aero-pool"] .tt-header{background-color:#0d2338!important}
 :root[data-theme="aero-pool"] #tt-intro{background:var(--aero-pool-sky)}
+
+/* Aquarium for Aero and Aero Pool: a few fish and bubbles behind the glass.
+   Cheap on purpose: 4 fish + 7 bubbles, SVGs rasterised once, moved only with
+   transform/opacity so the compositor does it (no layout, no repaint). Kept
+   out of the top header and bottom nav bands so the blurred glass there isn't
+   re-blurred every frame. display:none in other themes = no animations run. */
+.tt-aquarium{display:none}
+:root:is([data-theme="aero"],[data-theme="aero-pool"]) .tt-aquarium{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;contain:strict}
+.tt-aquarium i{position:absolute;left:0;width:56px;height:35px;will-change:transform;animation:tt-aq-swim-r 38s linear infinite}
+.tt-aquarium b{position:absolute;inset:0;background:url(/themes/aero/fish-orange.svg) center/contain no-repeat;animation:tt-aq-bob 3.2s ease-in-out infinite alternate}
+.tt-aquarium .f1{top:24%;animation-delay:-6s}
+.tt-aquarium .f2{top:40%;width:44px;height:28px;animation:tt-aq-swim-l 46s linear -20s infinite}
+.tt-aquarium .f2 b{background-image:url(/themes/aero/fish-blue.svg);transform:scaleX(-1);animation-name:tt-aq-bob-l;animation-duration:2.7s}
+.tt-aquarium .f3{top:57%;width:36px;height:23px;animation-duration:30s;animation-delay:-24s}
+.tt-aquarium .f3 b{background-image:url(/themes/aero/fish-green.svg);animation-duration:2.4s}
+.tt-aquarium .f4{top:70%;width:50px;height:31px;animation:tt-aq-swim-l 52s linear -38s infinite}
+.tt-aquarium .f4 b{background-image:url(/themes/aero/fish-orange.svg);transform:scaleX(-1);animation-name:tt-aq-bob-l;animation-duration:3.6s}
+/* bubbles from the fish's mouth */
+.tt-aquarium u{position:absolute;right:-4px;top:30%;width:6px;height:6px;border-radius:50%;border:1px solid rgba(255,255,255,.85);background:radial-gradient(circle at 35% 30%,#fff 0 22%,rgba(255,255,255,.15) 40%,rgba(120,200,255,.12));opacity:0;animation:tt-aq-puff 4.5s ease-out infinite}
+.tt-aquarium u+u{width:4px;height:4px;right:2px;animation-delay:.35s}
+.tt-aquarium i:nth-child(2) u,.tt-aquarium i:nth-child(4) u{animation-delay:-2s}
+.tt-aquarium i:nth-child(2) u+u,.tt-aquarium i:nth-child(4) u+u{animation-delay:-1.65s}
+/* free-rising bubble columns */
+.tt-aquarium s{position:absolute;bottom:13%;width:8px;height:8px;border-radius:50%;border:1px solid rgba(255,255,255,.8);background:radial-gradient(circle at 35% 30%,#fff 0 20%,rgba(255,255,255,.12) 42%,rgba(120,200,255,.1));opacity:0;will-change:transform,opacity;animation:tt-aq-rise 9s cubic-bezier(.4,0,.8,1) infinite}
+.tt-aquarium s:nth-of-type(1){left:8%;animation-delay:-1s}
+.tt-aquarium s:nth-of-type(2){left:9.5%;width:5px;height:5px;animation-delay:-4s}
+.tt-aquarium s:nth-of-type(3){left:31%;width:6px;height:6px;animation-duration:11s;animation-delay:-7s}
+.tt-aquarium s:nth-of-type(4){left:62%;width:10px;height:10px;animation-duration:12s;animation-delay:-2s}
+.tt-aquarium s:nth-of-type(5){left:63.5%;width:5px;height:5px;animation-duration:12s;animation-delay:-8s}
+.tt-aquarium s:nth-of-type(6){left:86%;width:7px;height:7px;animation-duration:10s;animation-delay:-5s}
+.tt-aquarium s:nth-of-type(7){left:88%;width:4px;height:4px;animation-duration:10s;animation-delay:-0.5s}
+@keyframes tt-aq-swim-r{from{transform:translate3d(-80px,0,0)}to{transform:translate3d(calc(100vw + 80px),0,0)}}
+@keyframes tt-aq-swim-l{from{transform:translate3d(calc(100vw + 80px),0,0)}to{transform:translate3d(-80px,0,0)}}
+@keyframes tt-aq-bob{from{transform:translate3d(0,-4px,0) rotate(-2deg)}to{transform:translate3d(0,4px,0) rotate(2deg)}}
+@keyframes tt-aq-bob-l{from{transform:translate3d(0,-4px,0) scaleX(-1) rotate(2deg)}to{transform:translate3d(0,4px,0) scaleX(-1) rotate(-2deg)}}
+@keyframes tt-aq-puff{0%{opacity:0;transform:translate3d(0,0,0) scale(.4)}8%{opacity:.9}60%{opacity:0;transform:translate3d(6px,-34px,0) scale(1.1)}100%{opacity:0;transform:translate3d(6px,-34px,0)}}
+@keyframes tt-aq-rise{0%{opacity:0;transform:translate3d(0,0,0)}10%{opacity:.85}50%{transform:translate3d(6px,-30vh,0)}85%{opacity:.6}100%{opacity:0;transform:translate3d(-4px,-58vh,0)}}
+:root[data-theme="aero"] .tt-aquarium{opacity:.9}
+:root[data-theme="aero-pool"] .tt-aquarium{opacity:.82}
+:root[data-theme="aero"] .tt-aquarium :is(u,s){border-color:rgba(40,140,205,.55);background:radial-gradient(circle at 35% 30%,#fff 0 24%,rgba(255,255,255,.35) 45%,rgba(90,180,240,.22))}
+@media (prefers-reduced-motion: reduce){.tt-aquarium{display:none!important}}
