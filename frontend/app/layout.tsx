@@ -9,6 +9,7 @@ import { SyncStatus } from "@/components/layout/sync-status";
 import { Providers } from "@/components/providers";
 import { PlayerBar } from "@/components/music/player-bar";
 import { RetroCat } from "@/components/theme/retro-cat";
+import { THEMES } from "@/lib/themes";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
@@ -40,6 +41,10 @@ export const viewport: Viewport = {
   themeColor: "#0a0a0a",
 };
 
+// Each theme's intro family and art, for the head script: the opening intro takes
+// its look before any app code runs (see #tt-intro in globals.css).
+const INTRO = JSON.stringify(Object.fromEntries(THEMES.map((t) => [t.name, [t.style, t.art ?? ""]])));
+
 export default function RootLayout({
   children,
 }: {
@@ -50,7 +55,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("think-tank-theme");if(t)document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme","minimal-dark")}catch(e){document.documentElement.setAttribute("data-theme","minimal-dark")}})();try{if(sessionStorage.getItem("tt-intro")||location.search.indexOf("capture=")>-1)document.documentElement.classList.add("tt-no-intro");sessionStorage.setItem("tt-intro","1")}catch(e){}if(navigator.standalone){var r=document.documentElement;r.classList.add("tt-ios-app");var h=screen.height-window.innerHeight;if(h>0&&h<80)r.style.setProperty("--tt-status",h+"px")}if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
+            __html: `(function(){var d=document.documentElement,t="minimal-dark";try{t=localStorage.getItem("think-tank-theme")||t}catch(e){}d.setAttribute("data-theme",t);var k=${INTRO}[t];if(k){d.setAttribute("data-tt-style",k[0]);if(k[1])d.style.setProperty("--tt-intro-art","url("+k[1]+")")}})();try{if(sessionStorage.getItem("tt-intro")||location.search.indexOf("capture=")>-1)document.documentElement.classList.add("tt-no-intro");sessionStorage.setItem("tt-intro","1")}catch(e){}if(navigator.standalone){var r=document.documentElement;r.classList.add("tt-ios-app");var h=screen.height-window.innerHeight;if(h>0&&h<80)r.style.setProperty("--tt-status",h+"px")}if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});`,
           }}
         />
       </head>
@@ -59,7 +64,7 @@ export default function RootLayout({
         <div id="tt-intro" aria-hidden="true">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/icon-192.png" alt="" />
-          <p>think tank</p>
+          <p><b><span>think tank</span><i /></b></p>
         </div>
         <ThemeProvider>
           <Providers>

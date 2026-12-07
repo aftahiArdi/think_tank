@@ -32,20 +32,8 @@ export const CARET_STYLES: Record<CaretStyleId, CaretStyle> = {
   hard:     { caret: "bar",   width: 3,   blink: "none",   glow: 0, trail: "cut",   head: 90, tail: 42, maxTrail: 100 },
 };
 
-export const THEME_CARET: Record<ThemeName, CaretStyleId> = {
-  "minimal-dark": "soft", "soft-neutral": "soft", midnight: "soft", "warm-charcoal": "soft",
-  nord: "soft", forest: "soft", moonlight: "soft", catppuccin: "soft", gruvbox: "soft",
-  dracula: "soft", neumorphic: "soft", "snow-leopard": "soft", "ios-6": "soft",
-  "glass-modern": "glow", aero: "glow", "aero-pool": "glow", psychedelia: "glow", void: "glow",
-  "neumorphic-dark": "glow",
-  retro: "terminal", eva: "terminal", "retroism-dark": "terminal", cassette: "terminal", tactical: "terminal",
-  balatro: "pixel", retroism: "pixel",
-  marigold: "ink", willow: "ink", durer: "ink", haeckel: "ink", aivazovsky: "ink", lilies: "ink",
-  antiquity: "ink", retrofuture: "ink", "nier-beige": "ink",
-  blackboard: "chalk",
-  brutalist: "hard", braun: "hard", te: "hard", runner: "hard", phantom: "hard", industrial: "hard",
-  odyssey: "hard", lookout: "hard",
-};
+/** From each theme's entry in lib/themes.ts. */
+export const THEME_CARET = Object.fromEntries(THEMES.map((t) => [t.name, t.style])) as Record<ThemeName, CaretStyleId>;
 
 // --- Contrast: a cursor must stand out (≥ 3:1, the bar for non-text UI) ---
 

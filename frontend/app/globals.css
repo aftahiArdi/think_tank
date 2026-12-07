@@ -436,16 +436,29 @@ input {
   }
 }
 
-/* Opening animation, once per app launch (see app/layout.tsx). It starts as a
-   copy of the iOS launch image, so the hand-over is invisible, and it never
-   catches taps. */
+/* Opening animation, once per app launch (see app/layout.tsx). Themed: the
+   theme's background (its art, dimmed into its own colour), font and colours,
+   with a motion per style family (html[data-tt-style], set by the head script
+   from lib/themes.ts). In the iPhone home-screen app it starts as a copy of the
+   dark iOS launch image, then blooms into the theme, so the hand-over is
+   invisible. Never catches taps. ~1.35 s in all. */
 #tt-intro {
   position: fixed;
   inset: 0;
   z-index: 300;
   pointer-events: none;
-  background: #0a0a0a;
+  background:
+    linear-gradient(color-mix(in srgb, var(--background) 45%, transparent), color-mix(in srgb, var(--background) 45%, transparent)),
+    var(--tt-intro-art, none) center / cover no-repeat,
+    var(--background, #0a0a0a);
   animation: tt-intro-out 0.4s cubic-bezier(0.4, 0, 0.2, 1) 0.95s forwards;
+}
+html.tt-ios-app #tt-intro::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #0a0a0a;
+  animation: tt-intro-bloom 0.45s ease-out 0.08s forwards;
 }
 #tt-intro img {
   position: absolute;
@@ -466,16 +479,105 @@ input {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #fafafa;
+  color: var(--foreground, #fafafa);
+  text-shadow: 0 1px 8px var(--background, #0a0a0a), 0 0 2px var(--background, #0a0a0a); /* readable over art */
   opacity: 0;
   animation: tt-intro-name 0.45s ease-out 0.15s forwards;
 }
+#tt-intro b { position: relative; display: inline-block; font-weight: inherit; }
+#tt-intro span { display: inline-block; }
+#tt-intro i { display: none; }
 html.tt-no-intro #tt-intro { display: none; }
 @keyframes tt-intro-out { to { opacity: 0; visibility: hidden; } }
+@keyframes tt-intro-bloom { to { opacity: 0; } }
 @keyframes tt-intro-icon { 45% { transform: scale(1.04); } 100% { transform: scale(1.12); } }
 @keyframes tt-intro-name { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes tt-intro-show { to { opacity: 1; } }
+@keyframes tt-intro-reveal { to { clip-path: inset(0 0 0 0); } }
+@keyframes tt-intro-travel { to { left: 100%; } }
+@keyframes tt-intro-blink { 50% { opacity: 0; } }
+
+/* glow: a light sheen sweeps across, the icon and name glow */
+html[data-tt-style="glow"] #tt-intro::after {
+  content: "";
+  position: absolute;
+  inset: -30% -60%;
+  background: linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, 0.38) 50%, transparent 58%);
+  transform: translateX(-55%);
+  animation: tt-intro-sheen 0.85s cubic-bezier(0.3, 0, 0.2, 1) 0.12s forwards;
+}
+@keyframes tt-intro-sheen { to { transform: translateX(55%); } }
+html[data-tt-style="glow"] #tt-intro img { animation: tt-intro-icon 1.35s cubic-bezier(0.2, 0.8, 0.2, 1) forwards, tt-intro-halo 0.9s ease-out forwards; }
+@keyframes tt-intro-halo { to { filter: drop-shadow(0 0 18px var(--primary)); } }
+html[data-tt-style="glow"] #tt-intro p { text-shadow: 0 0 10px color-mix(in srgb, var(--primary) 55%, transparent); }
+
+/* terminal: the name is typed out behind a blinking block */
+html[data-tt-style="terminal"] #tt-intro img { opacity: 0; animation: tt-intro-show 0.24s steps(3, end) forwards; }
+html[data-tt-style="terminal"] #tt-intro p { opacity: 1; animation: none; }
+html[data-tt-style="terminal"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.5s steps(10, end) 0.2s forwards; }
+html[data-tt-style="terminal"] #tt-intro i {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0.1em;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 8px var(--primary);
+  animation: tt-intro-travel 0.5s steps(10, end) 0.2s forwards, tt-intro-blink 0.5s steps(1, end) 0.7s infinite;
+}
+
+/* pixel: icon and name step in, crisp */
+html[data-tt-style="pixel"] #tt-intro img { image-rendering: pixelated; transform: scale(0.5); animation: tt-intro-pixel 0.42s steps(4, end) forwards; }
+@keyframes tt-intro-pixel { to { transform: scale(1.04); } }
+html[data-tt-style="pixel"] #tt-intro p { animation: tt-intro-show 0.3s steps(3, end) 0.3s forwards; }
+
+/* ink: the name is written in by a moving nib */
+html[data-tt-style="ink"] #tt-intro img { opacity: 0; transform: scale(0.96); animation: tt-intro-settle 0.6s ease-out forwards; }
+@keyframes tt-intro-settle { to { opacity: 1; transform: scale(1.02); } }
+html[data-tt-style="ink"] #tt-intro p { opacity: 1; animation: none; font-weight: 600; }
+html[data-tt-style="ink"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.6s cubic-bezier(0.45, 0, 0.3, 1) 0.18s forwards; }
+html[data-tt-style="ink"] #tt-intro i {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0.05em;
+  width: 1.5px;
+  height: 1.1em;
+  background: var(--primary);
+  transform: rotate(18deg);
+  animation: tt-intro-travel 0.6s cubic-bezier(0.45, 0, 0.3, 1) 0.18s forwards, tt-intro-lift 0.2s ease-out 0.78s forwards;
+}
+@keyframes tt-intro-lift { to { opacity: 0; transform: rotate(18deg) translateY(-6px); } }
+
+/* chalk: a scratchy, stepped reveal */
+html[data-tt-style="chalk"] #tt-intro img { opacity: 0; animation: tt-intro-show 0.4s steps(5, end) forwards; }
+html[data-tt-style="chalk"] #tt-intro p { opacity: 1; animation: none; }
+html[data-tt-style="chalk"] #tt-intro span { clip-path: inset(0 100% 0 0); animation: tt-intro-reveal 0.6s steps(14, end) 0.15s forwards; }
+html[data-tt-style="chalk"] #tt-intro i {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0.2em;
+  width: 4px;
+  height: 0.8em;
+  border-radius: 1px;
+  background: var(--foreground);
+  opacity: 0.7;
+  animation: tt-intro-travel 0.6s steps(14, end) 0.15s forwards, tt-intro-lift 0.2s ease-out 0.75s forwards;
+}
+
+/* hard: everything snaps in with an offset shadow, and cuts out */
+html[data-tt-style="hard"] #tt-intro { animation: tt-intro-out 0.01s steps(1, end) 1.05s forwards; }
+html[data-tt-style="hard"] #tt-intro img { animation: none; transform: none; box-shadow: 6px 6px 0 var(--primary); border-radius: 18px; }
+html[data-tt-style="hard"] #tt-intro p { animation: tt-intro-show 0.01s steps(1, end) 0.18s forwards; text-shadow: 2px 2px 0 var(--primary); letter-spacing: 0; }
+
 @media (prefers-reduced-motion: reduce) {
-  #tt-intro img, #tt-intro p { animation: none; opacity: 1; }
+  #tt-intro img, #tt-intro p, #tt-intro span, #tt-intro i, #tt-intro::before, #tt-intro::after { animation: none !important; }
+  #tt-intro img, #tt-intro p { opacity: 1; transform: none; }
+  #tt-intro span { clip-path: none; }
+  #tt-intro i, #tt-intro::before, #tt-intro::after { display: none; }
 }
 
 /* Liquid glass: the feed shows through, blurred and brightened, under a lit top

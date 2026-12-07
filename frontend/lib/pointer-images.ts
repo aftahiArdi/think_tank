@@ -3,26 +3,14 @@
 // OS draws them, so they move exactly like the system pointer: no lag, no work
 // per frame. Each look is drawn here; diinki's repos ship no pointer sets.
 import type { ThemeName } from "./types";
+import { THEMES } from "./themes";
 
 export type PointerKind = "arrow" | "hand" | "text";
 export type PointerLook =
   | "standard" | "slim" | "halo" | "pixel" | "analog" | "gilded" | "stripes" | "glass" | "angular" | "chalk";
 
-export const THEME_POINTER: Record<ThemeName, PointerLook> = {
-  "minimal-dark": "standard", "soft-neutral": "standard", midnight: "standard", "warm-charcoal": "standard",
-  nord: "standard", forest: "standard", moonlight: "standard", catppuccin: "standard", gruvbox: "standard",
-  dracula: "standard", neumorphic: "standard", "snow-leopard": "standard", "ios-6": "standard",
-  brutalist: "standard", braun: "standard", te: "standard", lookout: "standard", "nier-beige": "slim",
-  "glass-modern": "glass", aero: "glass", "aero-pool": "glass",
-  psychedelia: "halo", void: "halo", "neumorphic-dark": "halo",
-  retro: "pixel", balatro: "pixel", retroism: "pixel", "retroism-dark": "pixel",
-  cassette: "analog", industrial: "analog", tactical: "analog",
-  antiquity: "gilded", durer: "gilded",
-  retrofuture: "stripes",
-  eva: "angular", odyssey: "angular", runner: "angular", phantom: "angular",
-  blackboard: "chalk",
-  marigold: "slim", willow: "slim", haeckel: "slim", aivazovsky: "slim", lilies: "slim",
-};
+/** From each theme's entry in lib/themes.ts. */
+export const THEME_POINTER = Object.fromEntries(THEMES.map((t) => [t.name, t.pointer])) as Record<ThemeName, PointerLook>;
 
 /** The point that clicks, in CSS px from the top left. */
 export function hotspot(kind: PointerKind, look: PointerLook): [number, number] {

@@ -245,6 +245,7 @@ html.tt-ios-app:root[data-theme="retroism-dark"] .tt-header { background-color: 
 :root[data-theme="aero"] [aria-label="Rewind"]:not(button) .tt-rewind-note{padding:4px 18px}
 :root[data-theme="aero"] [aria-label="Rewind"]:not(button) section p,:root[data-theme="aero"] [aria-label="Rewind"]:not(button) a{color:#0c2b4b!important;text-shadow:0 1px 0 rgba(255,255,255,.7)}
 html.tt-ios-app:root[data-theme="aero"] .tt-header{background-color:#d9effd!important}
+:root[data-theme="aero"] #tt-intro{background:var(--aero-sky)}
 
 /* Aero Pool */
 :root[data-theme="aero-pool"] {
