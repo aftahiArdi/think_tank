@@ -24,6 +24,7 @@ import threading
 import time
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -620,6 +621,8 @@ def _saved_songs(conn, idea_id):
 
 
 def _run(idea_id, user_id, username, key, output_format, batch_id=None):
+    """Download for `user_id` (whose daily quota it uses). The file is stored with
+    the note's owner, who may be someone else when it came from the feed."""
     import app as A
     job = _job_track(key, output_format)
     folder = os.path.join(TMP_DIR, uuid.uuid4().hex)
@@ -643,7 +646,11 @@ def _run(idea_id, user_id, username, key, output_format, batch_id=None):
         progress(phase='finishing')
         label = f"{got['artist']} - {got['title']}" if got['artist'] else got['title']
         stem = A.sanitize_filename(label.replace('/', '_').replace('\\', '_'))[:120].rstrip('._') or 'song'
-        stored = f'{username}/{idea_id}_{stem}{_suffix(key, output_format)}'
+        with closing(A.get_conn()) as conn:
+            owner = conn.execute('SELECT u.username FROM ideas i JOIN users u ON u.id = i.user_id WHERE i.id = ?',
+                                 (idea_id,)).fetchone()
+        owner_name = owner[0] if owner else username
+        stored = f'{owner_name}/{idea_id}_{stem}{_suffix(key, output_format)}'
         dest = os.path.join('uploads', stored)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         size = os.path.getsize(got['path'])
@@ -666,8 +673,7 @@ def _run(idea_id, user_id, username, key, output_format, batch_id=None):
                 ).fetchone()
                 if reservation is None:
                     return
-                row = conn.execute('SELECT media_type FROM ideas WHERE id = ? AND user_id = ?',
-                                   (idea_id, user_id)).fetchone()
+                row = conn.execute('SELECT media_type FROM ideas WHERE id = ?', (idea_id,)).fetchone()
                 if row is None:
                     conn.rollback()
                     _set_job(idea_id, job, batch_id=batch_id, status='error', progress=0, error='This note was deleted.')
@@ -714,20 +720,29 @@ def _run(idea_id, user_id, username, key, output_format, batch_id=None):
 
 # --- routes ---
 
-def _note(idea_id):
-    """(user_id, username, content) of the caller's own note, or an error response."""
+def _note(idea_id, shared=False):
+    """(user_id, username, content, is_owner) for the caller and a note, or an
+    error response. The note must be the caller's own, or with `shared`, one on
+    the feed of the caller's circle (members or guests), the same rule as for
+    seeing its files. Songs downloaded from a shared post are attached to that
+    post, so everyone who can see it can play them."""
     import app as A
     user_id = A.get_user_id()
     if user_id is None:
         return None, (jsonify({'error': 'Unauthorized'}), 401)
     conn = A.get_conn()
-    row = conn.execute(
-        'SELECT u.username, i.content FROM users u JOIN ideas i ON i.user_id = u.id '
-        'WHERE u.id = ? AND i.id = ?', (user_id, idea_id)).fetchone()
-    conn.close()
-    if row is None:
+    try:
+        row = conn.execute(
+            'SELECT u.username, i.content, i.user_id FROM users u, ideas i WHERE u.id = ? AND i.id = ?',
+            (user_id, idea_id)).fetchone()
+        visible = row is not None and (row[2] == user_id or (shared and conn.execute(
+            f"SELECT 1 FROM shared_feed WHERE idea_id = ? AND {A._guest_sql('?')} = {A._guest_sql('?')}",
+            (idea_id, row[2], user_id)).fetchone() is not None))
+    finally:
+        conn.close()
+    if not visible:
         return None, (jsonify({'error': 'Idea not found.'}), 404)
-    return (user_id, row[0], row[1] or ''), None
+    return (user_id, row[0], row[1] or '', row[2] == user_id), None
 
 
 def _track(conn, idea_id, key, output_format):
@@ -828,7 +843,7 @@ def music_remove(idea_id):
     note, err = _note(idea_id)
     if err:
         return err
-    user_id, _, _ = note
+    user_id, _, _, _ = note
     body = request.get_json(silent=True)
     key = body.get('key') if isinstance(body, dict) else None
     if not isinstance(key, str) or not re.fullmatch(r'(yt:[A-Za-z0-9_-]{11}|sp:[A-Za-z0-9]{22})', key):
@@ -878,12 +893,12 @@ def music_remove(idea_id):
 @bp.route('/ideas/<int:idea_id>/music', methods=['GET'])
 def music_status(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     if err:
         return err
-    user_id, username, content = note
+    user_id, username, content, is_owner = note
     if not _allowed(user_id, username):
-        return jsonify({'enabled': False, 'tracks': []}), 200
+        return jsonify({'enabled': False, 'tracks': [], 'can_remove': is_owner}), 200
     conn = A.get_conn()
     try:
         _schema(conn)
@@ -912,16 +927,16 @@ def music_status(idea_id):
     finally:
         conn.close()
     return jsonify({'enabled': True, 'tracks': tracks, 'playlists': playlists,
-                    'left_today': left, 'daily_limit': DAILY_LIMIT}), 200
+                    'left_today': left, 'daily_limit': DAILY_LIMIT, 'can_remove': is_owner}), 200
 
 
 @bp.route('/ideas/<int:idea_id>/music/playlist', methods=['POST'])
 def music_playlist(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     if err:
         return err
-    user_id, username, content = note
+    user_id, username, content, is_owner = note
     if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)
@@ -948,10 +963,10 @@ def music_playlist(idea_id):
 @bp.route('/ideas/<int:idea_id>/music/playlist-download', methods=['POST'])
 def music_playlist_download(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     if err:
         return err
-    user_id, username, content = note
+    user_id, username, content, is_owner = note
     if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)
@@ -985,7 +1000,7 @@ def music_playlist_download(idea_id):
 @bp.route('/ideas/<int:idea_id>/music/playlist-artwork')
 def music_playlist_artwork(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     key = request.args.get('playlist')
     if err or key not in music_playlists.playlist_keys(note[2]):
         return jsonify({'error': 'Not found'}), 404
@@ -1062,7 +1077,7 @@ def _playlist_zip(files):
 @bp.route('/ideas/<int:idea_id>/music/playlist-zip')
 def music_playlist_zip(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     if err:
         return err
     key = request.args.get('playlist')
@@ -1098,10 +1113,10 @@ def music_playlist_zip(idea_id):
 @bp.route('/ideas/<int:idea_id>/music', methods=['POST'])
 def music_download(idea_id):
     import app as A
-    note, err = _note(idea_id)
+    note, err = _note(idea_id, shared=True)
     if err:
         return err
-    user_id, username, content = note
+    user_id, username, content, is_owner = note
     if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)

@@ -268,7 +268,7 @@ function PlaylistArtwork({ url, collection = false, large = false }: { url?: str
 }
 
 /** Download buttons for the song links in a note, then its songs, ready to play. */
-export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Idea; onOpenSong?: (track: Track) => void; playlistKey?: string }) {
+export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Pick<Idea, "id" | "content" | "media">; onOpenSong?: (track: Track) => void; playlistKey?: string }) {
   const [selected, setSelected] = useState<Partial<Record<string, MusicFormat>>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [loading, setLoading] = useState<string[]>([]);
@@ -294,6 +294,8 @@ export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Idea; onOpe
     if (!data) return;
     if (seenReady.current !== null && readyCount > seenReady.current) {
       haptics.success();
+      // A song downloaded from someone else's shared post: refresh that page.
+      void globalMutate(`feed-idea-${idea.id}`);
       globalMutate<Idea>(`idea-${idea.id}`).then((fresh) => {
         if (fresh) patchFeedIdea(idea.id, { media: fresh.media, media_type: fresh.media_type, has_media: fresh.has_media });
       }).catch(() => {});
@@ -453,7 +455,7 @@ export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Idea; onOpe
   if (songs.length === 0 && pending.length === 0 && playlists.length === 0) return null;
   return (
     <div className="space-y-2">
-      {!playlistKey && songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
+      {!playlistKey && songs.map((t, i) => <SongRow onOpen={onOpenSong} canRemove={data?.can_remove ?? false} key={t.src} track={t} queue={songs} media={songMedia[i]} />)}
       {pending}
       {playlists.map((playlist) => {
         const open = Boolean(playlistKey) || expanded.includes(playlist.key);
@@ -534,7 +536,7 @@ export function NoteSongs({ idea, onOpenSong, playlistKey }: { idea: Idea; onOpe
               ? playlist.entries.map((entry) => {
                 const index = playlistKey ? songMedia.findIndex((item) => trackInfo(item.filename).key === entry.key) : -1;
                 return index < 0 ? renderDownload(entry.key, entry.title, entry.artwork ?? playlist.artwork)
-                  : <SongRow key={entry.key} track={songs[index]} queue={playlistSongs} media={songMedia[index]} canRemove />;
+                  : <SongRow key={entry.key} track={songs[index]} queue={playlistSongs} media={songMedia[index]} canRemove={data?.can_remove ?? false} />;
               })
               : <p className="px-1 text-xs" style={{ color: "var(--muted-foreground)" }}>No downloadable tracks were found in this playlist.</p>)}
           </div>

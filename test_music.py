@@ -398,7 +398,7 @@ def test_note_deleted_mid_download_leaves_nothing_behind(cl, monkeypatch):
 
 def test_only_listed_users_can_download(cl, monkeypatch):
     monkeypatch.setenv("MUSIC_USERS", "someoneelse")
-    assert cl.get("/ideas/50/music", headers=ME).get_json() == {"enabled": False, "tracks": []}
+    assert cl.get("/ideas/50/music", headers=ME).get_json() == {"enabled": False, "tracks": [], "can_remove": True}
     assert cl.post("/ideas/50/music", json={"key": KEY}, headers=ME).status_code == 403
 
 
@@ -626,3 +626,41 @@ def test_members_default_allows_members_but_not_guests(monkeypatch):
     assert music._allowed(7, "stranger")
     monkeypatch.setenv("MUSIC_USERS", "")
     assert not music._allowed(1, "member")
+
+
+OTHER = {"X-Think-Tank-User": "other"}
+
+
+def test_songs_on_a_shared_post_can_be_downloaded_by_its_viewers(cl, monkeypatch):
+    monkeypatch.setenv("MUSIC_USERS", "@members")
+    monkeypatch.setattr(music, "_fetch", fake_fetch)
+    # Not shared yet: someone else's note is invisible.
+    assert cl.get("/ideas/50/music", headers=OTHER).status_code == 404
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=OTHER).status_code == 404
+    sql("INSERT INTO shared_feed (idea_id, user_id, shared_at) VALUES (50, 1, '2026-01-01 10:00:00')")
+    status = cl.get("/ideas/50/music", headers=OTHER).get_json()
+    assert status["enabled"] and status["can_remove"] is False
+    assert cl.get("/ideas/50/music", headers=ME).get_json()["can_remove"] is True
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=OTHER).status_code == 202
+    for _ in range(200):
+        tracks = cl.get("/ideas/50/music", headers=OTHER).get_json()["tracks"]
+        if any(t["status"] == "ready" for t in tracks):
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError(tracks)
+    # Stored with the post's author, attached to the post, counted for the downloader.
+    (filename,) = sql("SELECT filename FROM idea_media WHERE idea_id = 50")[0]
+    assert filename.startswith("me/50_")
+    assert sql("SELECT user_id, completed FROM music_quota_usage") == [(2, 1)]
+    assert cl.get(f"/uploads/{filename}", headers=ME).status_code == 200
+    # Only the author can remove it.
+    assert cl.delete("/ideas/50/music", json={"key": KEY}, headers=OTHER).status_code == 404
+
+
+def test_guests_cannot_reach_members_shared_songs(cl, monkeypatch):
+    monkeypatch.setenv("MUSIC_USERS", "@members,other")
+    sql("INSERT INTO shared_feed (idea_id, user_id, shared_at) VALUES (50, 1, '2026-01-01 10:00:00')")
+    sql("INSERT INTO google_accounts (user_id, google_sub, email, linked_at, guest) VALUES (2, 's', 'g@x', 'now', 1)")
+    assert cl.get("/ideas/50/music", headers=OTHER).status_code == 404
+    assert cl.post("/ideas/50/music", json={"key": KEY}, headers=OTHER).status_code == 404

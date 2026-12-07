@@ -10,7 +10,7 @@ import { ArrowLeft, Star } from "lucide-react";
 import { fetchFeedIdea, starFeedPost, unstarFeedPost } from "@/lib/api";
 import { formatDate, formatTime } from "@/lib/utils/dates";
 import { VoiceMemoPlayer } from "@/components/ui/voice-memo-player";
-import { FileCard, SongRow, noteTracks } from "@/components/music/attachments";
+import { FileCard, NoteSongs } from "@/components/music/attachments";
 import { isVoiceMemo, uniqueAttachments } from "@/lib/media";
 import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-preview";
 import { LinkPreview } from "@/components/ui/link-preview";
@@ -33,7 +33,6 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
 
   const isStarred = starredOverride ?? idea?.viewer_starred ?? false;
   const sharedMedia = uniqueAttachments(idea?.media ?? []);
-  const sharedTracks = idea ? noteTracks({ id: idea.id, media: sharedMedia }) : [];
 
   const handleStarToggle = async () => {
     if (!idea) return;
@@ -148,6 +147,9 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
               : <LinkPreview content={idea.content} />
           )}
 
+          {/* Songs: play the ones already downloaded, download the rest of the post's song links */}
+          <NoteSongs idea={idea} />
+
           {/* Media */}
           {idea.media.length > 0 && (
             <div data-sticker-anchor className="space-y-3">
@@ -161,8 +163,8 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
                     style={{ backgroundColor: "var(--card)" }}
                   />
                 ) : m.media_type === "audio" ? (
-                  isVoiceMemo(m) ? <VoiceMemoPlayer key={m.id} src={m.url} />
-                    : <SongRow key={m.id} media={m} track={sharedTracks.find((t) => t.src === m.url)!} queue={sharedTracks} />
+                  // Songs are listed by NoteSongs above.
+                  isVoiceMemo(m) ? <VoiceMemoPlayer key={m.id} src={m.url} /> : null
                 ) : m.media_type === "file" ? (
                   <FileCard key={m.id} media={m} />
                 ) : (

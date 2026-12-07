@@ -581,7 +581,7 @@ export interface MusicTrack {
 
 export async function fetchMusic(ideaId: number) {
   const res = await fetch(`${API_BASE}/ideas/${ideaId}/music`);
-  return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; playlists?: MusicPlaylist[]; left_today?: number; daily_limit?: number }>(res);
+  return handleResponse<{ enabled: boolean; tracks: MusicTrack[]; playlists?: MusicPlaylist[]; left_today?: number; daily_limit?: number; /** Only the note's author can remove a download. */ can_remove?: boolean }>(res);
 }
 
 export async function loadMusicPlaylist(ideaId: number, key: string) {

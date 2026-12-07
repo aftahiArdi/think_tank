@@ -1,4 +1,4 @@
-import useSWR from "swr";
+import useSWR, { mutate as globalMutate } from "swr";
 import { fetchFeed, fetchStarredFeedPosts, unshareIdea, starFeedPost, unstarFeedPost } from "@/lib/api";
 import type { FeedPost } from "@/lib/types";
 import { toast } from "sonner";
@@ -32,6 +32,8 @@ export function useFeed() {
     mutate(
       async () => {
         await starFeedPost(ideaId);
+        // The Starred view lists saved posts from its own cache: refresh it too.
+        void globalMutate("feed-starred");
         return fetchFeed();
       },
       { optimisticData: { posts: optimistic }, rollbackOnError: true }
@@ -45,6 +47,7 @@ export function useFeed() {
     mutate(
       async () => {
         await unstarFeedPost(ideaId);
+        void globalMutate("feed-starred");
         return fetchFeed();
       },
       { optimisticData: { posts: optimistic }, rollbackOnError: true }
@@ -67,6 +70,7 @@ export function useStarredFeedPosts() {
     mutate(
       async () => {
         await unstarFeedPost(ideaId);
+        void globalMutate("feed");
         return fetchStarredFeedPosts();
       },
       { optimisticData: { posts: optimistic }, rollbackOnError: true }
