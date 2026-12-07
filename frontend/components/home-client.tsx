@@ -36,7 +36,8 @@ import { feedViewState } from "@/lib/feed-view-state";
 import { useSearch } from "@/lib/hooks/use-search";
 import { getCurrentUsername } from "@/lib/biometric";
 import { lockPending } from "@/components/auth/biometric-gate";
-import { fetchProfile, uploadAvatar } from "@/lib/api";
+import { fetchProfile, uploadAvatar, type Profile } from "@/lib/api";
+import { DisplayName } from "@/components/settings/display-name";
 import { toast } from "sonner";
 import { onReflect } from "@/lib/reflect-events";
 import { randomPrompt } from "@/lib/prompts";
@@ -66,6 +67,7 @@ export function HomeClient() {
   const [sketchOpen, setSketchOpen] = useState(false);
   const [sketchBlob, setSketchBlob] = useState<Blob | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [feedMode, setFeedMode] = useState(() => feedViewState.viewMode);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [rewindOpen, setRewindOpen] = useState(() => feedViewState.rewind.open);
@@ -304,7 +306,10 @@ export function HomeClient() {
   useEffect(() => {
     if (settingsOpen) {
       fetchProfile()
-        .then((p) => setAvatarUrl(p.avatar_url))
+        .then((p) => {
+          setAvatarUrl(p.avatar_url);
+          setProfile(p);
+        })
         .catch(() => {});
     }
   }, [settingsOpen]);
@@ -500,7 +505,7 @@ export function HomeClient() {
                 onClick={() => avatarInputRef.current?.click()}
                 className="relative active:opacity-70 transition-opacity"
               >
-                <AvatarCircle username={username} avatarUrl={avatarUrl} size={72} />
+                <AvatarCircle username={profile?.display_name || username} avatarUrl={avatarUrl} size={72} />
                 <div
                   className="absolute inset-0 rounded-full flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
                   style={{ backgroundColor: "rgba(0,0,0,0.4)" }}
@@ -508,8 +513,12 @@ export function HomeClient() {
                   <span className="text-white text-xs font-medium">Edit</span>
                 </div>
               </button>
-              <p className="text-sm font-semibold" style={{ color: "var(--foreground)" }}>{username}</p>
               <p className="text-[11px]" style={{ color: "var(--muted-foreground)" }}>Tap to change photo</p>
+              <DisplayName
+                username={username}
+                profile={profile}
+                onSaved={(p) => setProfile((cur) => (cur ? { ...cur, ...p } : cur))}
+              />
               <input
                 ref={avatarInputRef}
                 type="file"

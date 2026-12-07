@@ -175,7 +175,7 @@ See `docs/future-features.md` for planned features (soft delete/trash, activity 
   - `GET /ideas/<id>/music` returns `{enabled, tracks, left_today, daily_limit}`; `POST /ideas/<id>/music {key}` returns 202 downloading, 200 ready, 403, 400, 404 or 429.
   - Job state is in the `music_jobs` table (created on first use; safe with several workers and across restarts; a job silent for 180 s is retried).
   - The limit is 30 downloads per person per Vancouver day. Failed downloads do not count.
-  - Who may download: the `MUSIC_USERS` env var (docker-compose default `aardi,alexag,aaronr,diva`; override in `.env`). Open-signup guests are never included.
+  - Who may download: the `MUSIC_USERS` env var, a list of usernames and/or `@members` (every full member, i.e. not an open-signup guest). docker-compose default `@members` since 2026-12-06; override in `.env`, empty switches it off. A guest is only included if listed by name.
   - Image needs FFmpeg (static, `mwader/static-ffmpeg`) and Deno (yt-dlp's YouTube JS runtime). The image grew from about 416 MB to about 995 MB. yt-dlp breaks when YouTube changes: rebuild with `--no-cache` to pick up a new release.
   - spotDL uses shared Spotify credentials it fetches at runtime. This is unofficial and against Spotify's terms, and may stop working without notice.
   - Tests: `test_music.py`.

@@ -222,6 +222,7 @@ export async function fetchFeed() {
 export interface LeaderboardEntry {
   rank: number;
   username: string;
+  display_name: string;
   avatar_url: string | null;
   words: number;
   notes: number;
@@ -243,9 +244,28 @@ export async function unshareIdea(ideaId: number) {
   return handleResponse<{ message: string }>(res);
 }
 
+export interface Profile {
+  username: string;
+  avatar_url: string | null;
+  /** Name shown on the feed and leaderboard (the username when none is set). */
+  display_name: string;
+  /** ISO time the display name may next change, or null if it can change now. */
+  display_name_next_change: string | null;
+}
+
 export async function fetchProfile() {
   const res = await fetch(`${API_BASE}/profile`);
-  return handleResponse<{ username: string; avatar_url: string | null }>(res);
+  return handleResponse<Profile>(res);
+}
+
+/** Empty string goes back to showing the username. */
+export async function saveDisplayName(displayName: string) {
+  const res = await fetch(`${API_BASE}/profile/display_name`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName }),
+  });
+  return handleResponse<Pick<Profile, "display_name" | "display_name_next_change">>(res);
 }
 
 /** A profile photo is only ever shown as a small circle, and a straight-from-camera

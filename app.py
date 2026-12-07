@@ -8,6 +8,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 import bcrypt as _bcrypt
 from flask import Flask, g, request, jsonify, send_from_directory
 from datetime import date, datetime, timedelta, timezone
@@ -185,6 +186,14 @@ def init_db():
             created_at DATETIME NOT NULL
         )
     ''')
+
+    # Name shown on the feed and leaderboard instead of the username (which stays
+    # the login name, cookie and upload folder). NULL = show the username.
+    cursor.execute("PRAGMA table_info(users)")
+    user_cols = [col[1] for col in cursor.fetchall()]
+    for col in ("display_name", "display_name_changed_at"):
+        if col not in user_cols:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
 
     capture_credentials.ensure_schema(conn)
 
@@ -648,7 +657,8 @@ def _free_username(cursor, email: str) -> str:
     if base in ('avatars', 'thumbs'):
         base = 'user'
     name, n = base, 1
-    while cursor.execute('SELECT 1 FROM users WHERE username = ?', (name,)).fetchone():
+    while cursor.execute('SELECT 1 FROM users WHERE username = ? OR lower(display_name) = ?',
+                         (name, name)).fetchone():
         n += 1
         name = f'{base}{n}'
     return name
@@ -3358,10 +3368,10 @@ def get_leaderboard():
     conn = get_conn()
     try:
         people = {
-            row[0]: {'username': row[1], 'avatar_url': _avatar_url(row[2]),
+            row[0]: {'username': row[1], 'display_name': row[3] or row[1], 'avatar_url': _avatar_url(row[2]),
                      'words': 0, 'notes': 0, 'is_me': row[0] == user_id}
             for row in conn.execute(
-                f'''SELECT u.id, u.username, u.avatar_filename FROM users u
+                f'''SELECT u.id, u.username, u.avatar_filename, u.display_name FROM users u
                     WHERE {_guest_sql('u.id')} = ?
                       AND COALESCE((SELECT blocked FROM google_accounts WHERE user_id = u.id), 0) = 0
                       {visible}''',
@@ -3396,6 +3406,7 @@ def get_feed():
             SELECT sf.id, sf.idea_id, sf.user_id, sf.shared_at,
                    i.content,
                    u.username as author_username,
+                   u.display_name as author_display_name,
                    u.avatar_filename,
                    CASE WHEN fs.id IS NOT NULL THEN 1 ELSE 0 END as viewer_starred
             FROM shared_feed sf
@@ -3433,6 +3444,7 @@ def get_feed():
                 'shared_at': row['shared_at'],
                 'author': {
                     'username': row['author_username'],
+                    'display_name': row['author_display_name'] or row['author_username'],
                     'avatar_url': avatar_url,
                 },
                 'content': row['content'],
@@ -3515,6 +3527,7 @@ def get_feed_idea(idea_id):
                    i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
                    c.name as category_name, c.color as category_color,
                    u.username as author_username,
+                   u.display_name as author_display_name,
                    u.avatar_filename,
                    CASE WHEN fs.id IS NOT NULL THEN 1 ELSE 0 END as viewer_starred
             FROM shared_feed sf
@@ -3552,7 +3565,8 @@ def get_feed_idea(idea_id):
             'media_type': row['media_type'] or 'text',
             'has_media': bool(row['has_media']),
             'shared_at': row['shared_at'],
-            'author': {'username': row['author_username'], 'avatar_url': avatar_url},
+            'author': {'username': row['author_username'], 'avatar_url': avatar_url,
+                       'display_name': row['author_display_name'] or row['author_username']},
             'is_mine': row['author_id'] == user_id,
             'viewer_starred': bool(row['viewer_starred']),
             'category': {'id': row['category_id'], 'name': row['category_name'], 'color': row['category_color']} if row['category_id'] else None,
@@ -3625,6 +3639,7 @@ def get_starred_feed_posts():
             SELECT sf.id, sf.idea_id, sf.user_id, sf.shared_at,
                    i.content,
                    u.username as author_username,
+                   u.display_name as author_display_name,
                    u.avatar_filename
             FROM feed_stars fs
             JOIN shared_feed sf ON sf.idea_id = fs.idea_id
@@ -3659,7 +3674,8 @@ def get_starred_feed_posts():
                 'id': row['id'],
                 'idea_id': row['idea_id'],
                 'shared_at': row['shared_at'],
-                'author': {'username': row['author_username'], 'avatar_url': avatar_url},
+                'author': {'username': row['author_username'], 'avatar_url': avatar_url,
+                       'display_name': row['author_display_name'] or row['author_username']},
                 'content': row['content'],
                 'media': media_by_idea.get(row['idea_id'], []),
                 'is_mine': row['user_id'] == user_id,
@@ -3683,15 +3699,87 @@ def get_profile():
         conn = get_conn()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        cursor.execute('SELECT username, avatar_filename FROM users WHERE id = ?', (user_id,))
+        cursor.execute('SELECT username, avatar_filename, display_name, display_name_changed_at '
+                       'FROM users WHERE id = ?', (user_id,))
         row = cursor.fetchone()
         conn.close()
         if not row:
             return jsonify({'error': 'User not found'}), 404
         avatar_url = _avatar_url(row['avatar_filename'])
-        return jsonify({'username': row['username'], 'avatar_url': avatar_url}), 200
+        return jsonify({'username': row['username'], 'avatar_url': avatar_url,
+                        'display_name': row['display_name'] or row['username'],
+                        'display_name_next_change': _next_name_change(row['display_name_changed_at'])}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+# --- Display name (shown on the feed and leaderboard) ---
+# The username stays the login name, cookie and upload folder; only this changes.
+DISPLAY_NAME_MAX = 30
+DISPLAY_NAME_COOLDOWN_DAYS = 30
+
+
+def _next_name_change(changed_at):
+    """ISO time the display name may next change, or None if it may change now."""
+    if not changed_at:
+        return None
+    nxt = datetime.fromisoformat(changed_at) + timedelta(days=DISPLAY_NAME_COOLDOWN_DAYS)
+    return nxt.isoformat() if nxt > datetime.now(timezone.utc) else None
+
+
+def _clean_display_name(raw) -> str:
+    # One line: no control or invisible formatting characters, spaces collapsed.
+    text = ''.join(ch for ch in str(raw or '') if unicodedata.category(ch)[0] != 'C')
+    return ' '.join(text.split())
+
+
+@app.route('/profile/display_name', methods=['PUT'])
+def set_display_name():
+    user_id = get_user_id()
+    if user_id is None:
+        return jsonify({'error': 'Unauthorized'}), 401
+    name = _clean_display_name((request.get_json(silent=True) or {}).get('display_name'))
+    if len(name) > DISPLAY_NAME_MAX:
+        return jsonify({'error': f'Keep it to {DISPLAY_NAME_MAX} characters.'}), 400
+    conn = get_conn()
+    conn.isolation_level = None
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            row = conn.execute('SELECT username, display_name, display_name_changed_at FROM users WHERE id = ?',
+                               (user_id,)).fetchone()
+            if not row:
+                conn.execute('ROLLBACK')
+                return jsonify({'error': 'User not found'}), 404
+            username, current, changed_at = row
+            # Empty, or the username itself, means "show my username".
+            new = None if not name or name.lower() == username.lower() else name
+            if new == current:
+                conn.execute('ROLLBACK')
+                return jsonify({'display_name': current or username,
+                                'display_name_next_change': _next_name_change(changed_at)}), 200
+            wait = _next_name_change(changed_at)
+            if wait:
+                conn.execute('ROLLBACK')
+                return jsonify({'error': f'You can change your name once every {DISPLAY_NAME_COOLDOWN_DAYS} days.',
+                                'display_name_next_change': wait}), 429
+            # Nobody may take a name someone else is shown as or signs in with.
+            if new and conn.execute(
+                    'SELECT 1 FROM users WHERE id != ? AND (lower(username) = lower(?) '
+                    'OR lower(display_name) = lower(?))', (user_id, new, new)).fetchone():
+                conn.execute('ROLLBACK')
+                return jsonify({'error': 'That name is taken.'}), 409
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute('UPDATE users SET display_name = ?, display_name_changed_at = ? WHERE id = ?',
+                         (new, now, user_id))
+            conn.execute('COMMIT')
+        except Exception:
+            conn.execute('ROLLBACK')
+            raise
+        return jsonify({'display_name': new or username,
+                        'display_name_next_change': _next_name_change(now)}), 200
+    finally:
+        conn.close()
 
 
 @app.route('/profile/avatar', methods=['POST'])

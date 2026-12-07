@@ -2,7 +2,7 @@
 "Download" button, and the song is attached as MP3 or M4A.
 
 Kept apart from app.py on purpose, so the feature can be switched off (empty
-MUSIC_USERS) or removed without touching anything else. It only adds rows to
+MUSIC_USERS; the default "@members" means every full member) or removed without touching anything else. It only adds rows to
 idea_media and files under uploads/<user>/, the same as an ordinary upload,
 plus its own music_jobs table.
 
@@ -84,9 +84,16 @@ def track_keys(text: str) -> list:
     return out
 
 
-def _allowed(username: str) -> bool:
-    users = {u.strip().lower() for u in os.environ.get('MUSIC_USERS', '').split(',') if u.strip()}
-    return username in users
+def _allowed(user_id: int, username: str) -> bool:
+    """MUSIC_USERS lists who may download: usernames, and/or "@members" for every
+    full member (anyone not an open-signup guest). Empty switches the feature off."""
+    users = {u.strip().lower() for u in os.environ.get('MUSIC_USERS', '@members').split(',') if u.strip()}
+    if username in users:
+        return True
+    if '@members' in users:
+        import app as A
+        return not A._is_guest(user_id)
+    return False
 
 
 def _suffix(key: str, output_format: str) -> str:
@@ -875,7 +882,7 @@ def music_status(idea_id):
     if err:
         return err
     user_id, username, content = note
-    if not _allowed(username):
+    if not _allowed(user_id, username):
         return jsonify({'enabled': False, 'tracks': []}), 200
     conn = A.get_conn()
     try:
@@ -914,8 +921,8 @@ def music_playlist(idea_id):
     note, err = _note(idea_id)
     if err:
         return err
-    _, username, content = note
-    if not _allowed(username):
+    user_id, username, content = note
+    if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)
     key = body.get('key') if isinstance(body, dict) else None
@@ -945,7 +952,7 @@ def music_playlist_download(idea_id):
     if err:
         return err
     user_id, username, content = note
-    if not _allowed(username):
+    if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)
     key = body.get('key') if isinstance(body, dict) else None
@@ -1095,7 +1102,7 @@ def music_download(idea_id):
     if err:
         return err
     user_id, username, content = note
-    if not _allowed(username):
+    if not _allowed(user_id, username):
         return jsonify({'error': 'Music downloads are not enabled for this account.'}), 403
     body = request.get_json(silent=True)
     if not isinstance(body, dict):

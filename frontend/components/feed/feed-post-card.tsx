@@ -8,6 +8,7 @@ import { YouTubePreview, extractYouTubeVideoId } from "@/components/ui/youtube-p
 import { LinkPreview } from "@/components/ui/link-preview";
 import type { FeedPost } from "@/lib/types";
 import { thumbUrl } from "@/lib/utils/thumb";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 function timeAgo(ts: string): string {
   const now = Date.now();
@@ -57,13 +58,13 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <AvatarCircle
-              username={post.author.username}
+              username={post.author.display_name || post.author.username}
               avatarUrl={post.author.avatar_url}
               size={36}
             />
             <div>
               <p className="text-sm font-semibold leading-tight" style={{ color: "var(--foreground)" }}>
-                {post.author.username}
+                {post.author.display_name || post.author.username}
               </p>
               <p className="text-[11px]" style={{ color: "var(--muted-foreground)" }}>
                 {timeAgo(post.shared_at)}
@@ -107,7 +108,7 @@ export function FeedPostCard({ post, onUnshare, onStar, onUnstar }: FeedPostCard
               overflow: "hidden",
             }}
           >
-            {post.content}
+            <LinkifiedText text={post.content} inCard />
           </p>
         )}
 

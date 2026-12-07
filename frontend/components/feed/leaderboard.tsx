@@ -42,11 +42,11 @@ export function Leaderboard() {
                 ? <IconBadge tone={MEDALS[e.rank - 1]} label={e.rank} size={22} />
                 : e.words > 0 ? e.rank : "–"}
             </span>
-            <AvatarCircle username={e.username} avatarUrl={e.avatar_url} size={30} />
+            <AvatarCircle username={e.display_name || e.username} avatarUrl={e.avatar_url} size={30} />
             <div className="flex-1 min-w-0">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm truncate" style={{ color: "var(--foreground)", fontWeight: e.is_me ? 700 : 500 }}>
-                  {e.username}{e.is_me && <span style={{ color: "var(--muted-foreground)", fontWeight: 400 }}> (you)</span>}
+                  {e.display_name || e.username}{e.is_me && <span style={{ color: "var(--muted-foreground)", fontWeight: 400 }}> (you)</span>}
                 </p>
                 <p className="text-xs tabular-nums flex-shrink-0" style={{ color: "var(--muted-foreground)" }}>
                   {e.words.toLocaleString()} word{e.words === 1 ? "" : "s"}

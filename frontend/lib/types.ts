@@ -62,6 +62,8 @@ export interface FeedPost {
   shared_at: string;
   author: {
     username: string;
+    /** Name shown on the feed (the username when none is set). */
+    display_name: string;
     avatar_url: string | null;
   };
   content: string;
@@ -77,7 +79,7 @@ export interface FeedIdeaDetail {
   media_type: string;
   has_media: boolean;
   shared_at: string;
-  author: { username: string; avatar_url: string | null };
+  author: { username: string; display_name: string; avatar_url: string | null };
   is_mine: boolean;
   viewer_starred: boolean;
   category: { id: number; name: string; color: string } | null;

@@ -19,6 +19,7 @@ import { Calendar, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { thumbUrl } from "@/lib/utils/thumb";
 import { StickerBoard } from "@/components/stickers/sticker-board";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: string }> }) {
   const { ideaId } = use(params);
@@ -103,9 +104,9 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
             className="flex items-center gap-3 px-4 py-3 rounded-2xl"
             style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}
           >
-            <AvatarCircle username={idea.author.username} avatarUrl={idea.author.avatar_url} size={40} />
+            <AvatarCircle username={idea.author.display_name || idea.author.username} avatarUrl={idea.author.avatar_url} size={40} />
             <div>
-              <p className="text-sm font-semibold" style={{ color: "var(--foreground)" }}>{idea.author.username}</p>
+              <p className="text-sm font-semibold" style={{ color: "var(--foreground)" }}>{idea.author.display_name || idea.author.username}</p>
               <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>Shared to feed</p>
             </div>
           </div>
@@ -135,7 +136,7 @@ export default function FeedIdeaPage({ params }: { params: Promise<{ ideaId: str
             >
               <p className="text-base leading-relaxed select-text whitespace-pre-wrap"
                 style={{ color: "var(--foreground)" }}>
-                {idea.content}
+                <LinkifiedText text={idea.content} />
               </p>
             </div>
           )}
