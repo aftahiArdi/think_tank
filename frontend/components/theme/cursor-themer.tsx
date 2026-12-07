@@ -6,9 +6,9 @@
 // like any pointer, so they never lag. Mouse/trackpad only; touch is untouched.
 
 import { useEffect } from "react";
-import { CARET_EVENT, finePointer, themedCaretEnabled } from "@/lib/caret-styles";
+import { CARET_EVENT, caretFor, finePointer, themedCaretEnabled } from "@/lib/caret-styles";
 import { THEMES } from "@/lib/themes";
-import { THEME_POINTER, hotspot, pointerSvg, SIZE, type PointerKind } from "@/lib/pointer-images";
+import { THEME_POINTER, hotspot, outlineFor, pointerSvg, SIZE, type PointerKind } from "@/lib/pointer-images";
 
 const KINDS: [PointerKind, string][] = [["arrow", "default"], ["hand", "pointer"], ["text", "text"]];
 
@@ -44,9 +44,10 @@ export function CursorThemer() {
       const theme = THEMES.find((t) => t.name === root.getAttribute("data-theme"));
       if (!theme || !themedCaretEnabled() || !finePointer()) return clear();
       const look = THEME_POINTER[theme.name];
+      const fill = caretFor(theme.name)!.accent; // the accent, darkened/lightened if it would be faint
       try {
         const values = await Promise.all(KINDS.map(async ([kind, fallback]) => {
-          const svg = pointerSvg(kind, look, theme.accent, theme.bg);
+          const svg = pointerSvg(kind, look, fill, outlineFor(fill));
           const [one, two] = await Promise.all([png(svg, 1), png(svg, 2)]);
           const [x, y] = hotspot(kind, look);
           const image = sets ? `image-set(url("${one}") 1x, url("${two}") 2x)` : `url("${one}")`;

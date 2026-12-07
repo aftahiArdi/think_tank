@@ -27,3 +27,13 @@ test("mix blends hex colours", () => {
   assert.strictEqual(mix("#000000", "#ffffff", 0.5), "#808080");
   assert.strictEqual(mix("#4ade80", "#4ade80", 0.3), "#4ade80");
 });
+
+import { outlineFor } from "../lib/pointer-images";
+import { caretFor, contrast } from "../lib/caret-styles";
+test("pointer outline contrasts with its fill (≥ 4.5:1) and is thick enough to show", () => {
+  for (const t of THEMES) {
+    const fill = caretFor(t.name)!.accent;
+    assert.ok(contrast(fill, outlineFor(fill)) >= 4.5, t.name);
+    assert.match(pointerSvg("arrow", "standard", fill, outlineFor(fill)), /stroke-width="(2\.[5-9]|3)"/);
+  }
+});

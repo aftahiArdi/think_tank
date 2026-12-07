@@ -78,6 +78,17 @@ export function mix(a: string, b: string, t: number): string {
   return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
 }
 
+/** Black or white, whichever stands out more from the fill: the pointer's ring,
+ *  so it reads on any background, including a button in the accent colour. */
+export function outlineFor(fill: string): string {
+  const [r, g, b] = rgb(fill).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? "#000000" : "#ffffff";
+}
+
 // --- Drawing ---
 
 function pixels(rows: string[], ox: number, oy: number, fill: string, line: string, scan = false): string {
@@ -101,7 +112,7 @@ function pixels(rows: string[], ox: number, oy: number, fill: string, line: stri
 const glyph = (kind: PointerKind, look: PointerLook) =>
   kind === "text" ? IBEAM : kind === "hand" ? HAND : look === "slim" || look === "gilded" ? SLIM : look === "angular" ? ANGULAR : ARROW;
 
-/** The SVG for one pointer: `accent` fills it, `outline` (the theme background) rings it. */
+/** The SVG for one pointer: `accent` fills it, `outline` (see outlineFor) rings it. */
 export function pointerSvg(kind: PointerKind, look: PointerLook, accent: string, outline: string): string {
   const open = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">`;
   const close = "</svg>";
@@ -120,7 +131,7 @@ export function pointerSvg(kind: PointerKind, look: PointerLook, accent: string,
   const d = glyph(kind, look);
   const lines = kind === "hand" ? `<path d="${HAND_LINES}" fill="none" stroke="${outline}" stroke-width="1" stroke-linecap="round" opacity="0.6"/>` : "";
   const join = look === "angular" ? "miter" : "round";
-  const ring = (fill: string, stroke = outline, w = 1.5) =>
+  const ring = (fill: string, stroke = outline, w = 2.6) =>
     `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${w}" stroke-linejoin="${join}" paint-order="stroke"/>`;
 
   switch (look) {
@@ -134,7 +145,7 @@ export function pointerSvg(kind: PointerKind, look: PointerLook, accent: string,
       return open +
         `<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="${accent}"/></linearGradient>` +
         `<clipPath id="c"><path d="${d}"/></clipPath></defs>` +
-        ring("url(#f)", edge, 1.3) +
+        ring("url(#f)", edge, 2.6) +
         `<rect x="0" y="0" width="32" height="11" fill="#ffffff" opacity="0.35" clip-path="url(#c)"/>` + lines + close;
     }
     case "gilded": {
@@ -162,7 +173,7 @@ export function pointerSvg(kind: PointerKind, look: PointerLook, accent: string,
         `<feDisplacementMap in="SourceGraphic" scale="1.6"/></filter></defs>` +
         `<g filter="url(#k)">${ring(accent)}</g>` + lines + close;
     case "angular":
-      return open + ring(accent, outline, 1.6) +
+      return open + ring(accent, outline, 2.8) +
         lines + close;
     default:
       return open + ring(accent) + lines + close;

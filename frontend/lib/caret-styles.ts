@@ -47,11 +47,46 @@ export const THEME_CARET: Record<ThemeName, CaretStyleId> = {
   odyssey: "hard", lookout: "hard",
 };
 
+// --- Contrast: a cursor must stand out (≥ 3:1, the bar for non-text UI) ---
+
+function channels(hex: string): number[] {
+  const h = hex.replace("#", "");
+  const f = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
+  return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16));
+}
+const luminance = (hex: string) => {
+  const [r, g, b] = channels(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+const toward = (a: string, b: string, t: number) => {
+  const x = channels(a), y = channels(b);
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
+};
+
+/** The accent, or the nearest shade of it (darker on light themes, lighter on
+ *  dark ones) that stands out at 3:1 from the page and from cards. */
+function legible(accent: string, bg: string, card: string): string {
+  const grounds = card.startsWith("#") ? [bg, card] : [bg];
+  const end = luminance(bg) > 0.4 ? "#000000" : "#ffffff";
+  for (let t = 0; t <= 1; t += 0.05) {
+    const c = t === 0 ? accent : toward(accent, end, t);
+    if (grounds.every((g) => contrast(c, g) >= 3)) return c;
+  }
+  return end;
+}
+
 export function caretFor(theme: string | null) {
   const info = THEMES.find((t) => t.name === theme);
   if (!info) return null;
   const id = THEME_CARET[info.name];
-  return { id, style: CARET_STYLES[id], accent: info.accent, bg: info.bg };
+  return { id, style: CARET_STYLES[id], accent: legible(info.accent, info.bg, info.card), bg: info.bg };
 }
 
 const KEY = "tt-themed-caret";

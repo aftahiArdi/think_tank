@@ -177,7 +177,8 @@ export function SmearCaret({
 
     const hideMark = () => {
       mark.style.display = "none";
-      if (drawn) el.style.caretColor = "";
+      // If the native caret shows instead (scrolled half out), it is still the theme's colour.
+      el.style.caretColor = style ? accent : "";
     };
 
     const retarget = () => {
@@ -204,11 +205,13 @@ export function SmearCaret({
       const seen = ([x, y]: Pt) => x >= 0 && y >= 0 && x <= W && y <= H + 1;
 
       // Our resting caret moves in this same frame, so it never lags the text.
-      if (drawn && target.every(seen)) {
+      // Judged by its left edge, so a block at the end of a full line still shows
+      // (trimmed to the box) instead of flipping to the native bar.
+      if (drawn && seen([r.x, r.y]) && seen([r.x, r.y + r.h])) {
         const m = mark.style;
         m.display = "block";
         m.transform = `translate(${r.x}px, ${r.y}px)`;
-        m.width = `${w}px`;
+        m.width = `${Math.max(1.5, Math.min(w, W - r.x))}px`;
         m.height = `${r.h}px`;
         m.backgroundColor = fill;
         el.style.caretColor = "transparent";
@@ -251,6 +254,7 @@ export function SmearCaret({
     window.addEventListener(CARET_EVENT, restyle);
     el.addEventListener("input", schedule);
     el.addEventListener("keydown", schedule);
+    el.addEventListener("pointerdown", schedule); // a click moves the caret on press, not release
     el.addEventListener("pointerup", schedule);
     el.addEventListener("scroll", schedule);
     el.addEventListener("focus", schedule);
@@ -265,6 +269,7 @@ export function SmearCaret({
       window.removeEventListener(CARET_EVENT, restyle);
       el.removeEventListener("input", schedule);
       el.removeEventListener("keydown", schedule);
+      el.removeEventListener("pointerdown", schedule);
       el.removeEventListener("pointerup", schedule);
       el.removeEventListener("scroll", schedule);
       el.removeEventListener("focus", schedule);

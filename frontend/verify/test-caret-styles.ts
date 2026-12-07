@@ -22,3 +22,16 @@ test("springs are sane", () => {
     assert.ok(s.maxTrail > 0 && (s.caret === "block" || s.width > 0), id);
   }
 });
+
+import { contrast } from "../lib/caret-styles";
+test("caret colour stands out from the page and cards (≥ 3:1)", () => {
+  for (const t of THEMES) {
+    const c = caretFor(t.name)!;
+    assert.ok(contrast(c.accent, t.bg) >= 3, `${t.name} on bg: ${contrast(c.accent, t.bg).toFixed(2)}`);
+    if (t.card.startsWith("#")) assert.ok(contrast(c.accent, t.card) >= 3, `${t.name} on card: ${contrast(c.accent, t.card).toFixed(2)}`);
+  }
+});
+test("themes that already contrast keep their exact accent", () => {
+  assert.strictEqual(caretFor("forest")!.accent, "#4ade80");
+  assert.strictEqual(caretFor("lilies")!.accent, "#44603c");
+});
