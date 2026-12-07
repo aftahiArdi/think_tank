@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ThemeSelector } from "@/components/theme/theme-selector";
 import { BiometricToggle } from "@/components/auth/biometric-toggle";
 import { LocationToggle } from "@/components/location/location-toggle";
+import { CaretToggle } from "@/components/settings/caret-toggle";
 import { AvatarCircle } from "@/components/feed/avatar-circle";
 
 interface Props {
@@ -51,6 +52,8 @@ export function SettingsDialog({ open, onOpenChange, username, avatarUrl, avatar
           <BiometricToggle />
 
           <LocationToggle />
+
+          <CaretToggle />
 
           <div>
             <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: "var(--muted-foreground)" }}>
