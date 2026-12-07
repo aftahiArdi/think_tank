@@ -321,6 +321,8 @@ html.tt-ios-app:root[data-theme="aero-pool"] .tt-header{background-color:#0d2338
 .tt-aquarium i{position:absolute;left:0;width:56px;height:35px;will-change:transform;animation:tt-aq-swim-r 38s linear infinite}
 .tt-aquarium b{position:absolute;inset:0;background:url(/themes/aero/fish-orange.svg) center/contain no-repeat;animation:tt-aq-bob 3.2s ease-in-out infinite alternate}
 .tt-aquarium .f1{top:24%;animation-delay:-6s}
+/* depth: farther fish are smaller and fainter */
+.tt-aquarium .f2,.tt-aquarium .f3{opacity:.6}
 .tt-aquarium .f2{top:40%;width:44px;height:28px;animation:tt-aq-swim-l 46s linear -20s infinite}
 .tt-aquarium .f2 b{background-image:url(/themes/aero/fish-blue.svg);transform:scaleX(-1);animation-name:tt-aq-bob-l;animation-duration:2.7s}
 .tt-aquarium .f3{top:57%;width:36px;height:23px;animation-duration:30s;animation-delay:-24s}
@@ -347,7 +349,9 @@ html.tt-ios-app:root[data-theme="aero-pool"] .tt-header{background-color:#0d2338
 @keyframes tt-aq-bob-l{from{transform:translate3d(0,-4px,0) scaleX(-1) rotate(2deg)}to{transform:translate3d(0,4px,0) scaleX(-1) rotate(-2deg)}}
 @keyframes tt-aq-puff{0%{opacity:0;transform:translate3d(0,0,0) scale(.4)}8%{opacity:.9}60%{opacity:0;transform:translate3d(6px,-34px,0) scale(1.1)}100%{opacity:0;transform:translate3d(6px,-34px,0)}}
 @keyframes tt-aq-rise{0%{opacity:0;transform:translate3d(0,0,0)}10%{opacity:.85}50%{transform:translate3d(6px,-30vh,0)}85%{opacity:.6}100%{opacity:0;transform:translate3d(-4px,-58vh,0)}}
-:root[data-theme="aero"] .tt-aquarium{opacity:.9}
-:root[data-theme="aero-pool"] .tt-aquarium{opacity:.82}
+:root[data-theme="aero"] .tt-aquarium{opacity:.6}
+:root[data-theme="aero-pool"] .tt-aquarium{opacity:.55}
 :root[data-theme="aero"] .tt-aquarium :is(u,s){border-color:rgba(40,140,205,.55);background:radial-gradient(circle at 35% 30%,#fff 0 24%,rgba(255,255,255,.35) 45%,rgba(90,180,240,.22))}
 @media (prefers-reduced-motion: reduce){.tt-aquarium{display:none!important}}
+/* Aero Pool: night fish are pale aqua (orange reads as brown on the dark water) */
+:root[data-theme="aero-pool"] .tt-aquarium :is(.f1,.f4) b{background-image:url(/themes/aero/fish-aqua.svg)}
