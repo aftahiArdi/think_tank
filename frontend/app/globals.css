@@ -588,3 +588,12 @@ html.tt-has-player body { padding-bottom: 76px; }
   from { transform: translateX(-100%); }
   to { transform: translateX(300%); }
 }
+
+/* Themed text cursor (components/ideas/smear-caret.tsx): blinks in CSS, so a
+   resting cursor costs nothing. Solid for a moment after each move. */
+.tt-caret { will-change: transform; border-radius: 0.5px; opacity: var(--tt-caret-on, 1); }
+.tt-caret[data-blink="smooth"] { animation: tt-caret-smooth 1.06s ease-in-out 0.5s infinite; }
+.tt-caret[data-blink="hard"] { animation: tt-caret-hard 1s steps(1, end) 0.5s infinite; }
+@keyframes tt-caret-smooth { 0%, 100% { opacity: var(--tt-caret-on, 1); } 50% { opacity: 0; } }
+@keyframes tt-caret-hard { 0% { visibility: visible; } 50% { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .tt-caret { animation: none !important; } }

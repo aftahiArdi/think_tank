@@ -13,7 +13,8 @@
 // loop runs only while a trail is in flight.
 
 import { useEffect, useRef, type RefObject } from "react";
-import { hull, rest, step, type Corner, type Pt } from "@/lib/utils/smear";
+import { hull, rest, step, type Corner, type Pt, type Tune } from "@/lib/utils/smear";
+import { CARET_EVENT, caretFor, finePointer, themedCaretEnabled, type CaretStyle } from "@/lib/caret-styles";
 
 const MIRRORED = [
   "boxSizing", "width", "height", "overflowX", "overflowY",
@@ -69,15 +70,17 @@ export function SmearCaret({
   color,
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
-  /** Trail colour; defaults to the textarea's caret colour. */
+  /** Trail colour; defaults to the textarea's caret colour (or the theme's). */
   color?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const caretRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
     const canvas = canvasRef.current;
-    if (!el || !canvas) return;
+    const mark = caretRef.current;
+    if (!el || !canvas || !mark) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -87,6 +90,26 @@ export function SmearCaret({
     let last = 0;
     let look = 0;
     let fill = "#888";
+    // The theme's style, or null for the plain cursor and trail.
+    let style: CaretStyle | null = null;
+    let accent = "";
+    let drawn = false; // drawing our own resting caret (fine pointer only)
+    let tune: Tune = {};
+
+    const configure = () => {
+      const themed = themedCaretEnabled() ? caretFor(document.documentElement.getAttribute("data-theme")) : null;
+      style = themed?.style ?? null;
+      accent = themed?.accent ?? "";
+      drawn = !!style && finePointer();
+      tune = style ? { head: style.head, tail: style.tail, maxTrail: style.maxTrail } : {};
+      mark.dataset.blink = style?.blink ?? "none";
+      mark.style.boxShadow = style?.glow ? `0 0 ${style.glow}px ${accent}` : "";
+      // A block sits over the letter, so it is see-through; the blink keyframes read the same value.
+      mark.style.setProperty("--tt-caret-on", style?.caret === "block" ? "0.55" : "1");
+      // Native caret: hidden while ours is shown (set in retarget), theme colour on touch.
+      el.style.caretColor = style && !drawn ? accent : "";
+      if (!drawn) mark.style.display = "none";
+    };
 
     const stop = () => {
       cancelAnimationFrame(frame);
@@ -108,56 +131,92 @@ export function SmearCaret({
       ctx.globalCompositeOperation = "source-over";
       ctx.clearRect(0, 0, w, h);
 
-      const shape = hull(at.map((c) => [c.x, c.y] as Pt));
+      const trail = style?.trail ?? "fade";
+      const hx = to.reduce((s, p) => s + p[0], 0) / 4, hy = to.reduce((s, p) => s + p[1], 0) / 4;
+      let pts = at.map((c) => [c.x, c.y] as Pt);
+      if (trail === "taper") pts = taper(pts, hx, hy);
+      if (trail === "pixel") pts = pts.map(([x, y]) => [Math.round(x / 3) * 3, Math.round(y / 3) * 3] as Pt);
+      const shape = hull(pts);
       ctx.beginPath();
       shape.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
       ctx.fillStyle = ctx.strokeStyle = fill;
-      ctx.lineJoin = "round";
-      ctx.lineWidth = 1; // softens the points of a stretched shape
+      ctx.lineJoin = trail === "pixel" || trail === "cut" ? "miter" : "round";
+      ctx.lineWidth = trail === "pixel" || trail === "cut" ? 0 : 1; // 1 softens the points of a stretched shape
+      if (style?.glow) {
+        ctx.shadowBlur = style.glow;
+        ctx.shadowColor = fill;
+      }
       ctx.fill();
-      ctx.stroke();
+      if (ctx.lineWidth) ctx.stroke();
+      ctx.shadowBlur = 0;
 
       // Fade the tail: keep the shape only as strongly as a gradient allows,
       // faint at the far end and solid at the caret. Works with any CSS colour.
-      const hx = to.reduce((s, p) => s + p[0], 0) / 4, hy = to.reduce((s, p) => s + p[1], 0) / 4;
       const tail = shape.reduce((a, b) => (Math.hypot(b[0] - hx, b[1] - hy) > Math.hypot(a[0] - hx, a[1] - hy) ? b : a));
       const fade = ctx.createLinearGradient(tail[0], tail[1], hx, hy);
-      fade.addColorStop(0, "rgba(0,0,0,0.05)");
-      fade.addColorStop(1, "rgba(0,0,0,0.85)");
+      for (const [stop, alpha] of FADES[trail]) fade.addColorStop(stop, `rgba(0,0,0,${alpha})`);
       ctx.globalCompositeOperation = "destination-in";
       ctx.fillStyle = fade;
       ctx.fillRect(0, 0, el.offsetWidth, el.offsetHeight);
+      const texture = trail === "chalk" ? chalkPattern(ctx) : trail === "scan" ? scanPattern(ctx) : null;
+      if (texture) {
+        ctx.fillStyle = texture;
+        ctx.fillRect(0, 0, el.offsetWidth, el.offsetHeight);
+      }
     };
 
     const tick = (now: number) => {
       const dt = last ? Math.min(50, Math.max(0, now - last)) : 16.7;
       last = now;
       frame = 0;
-      if (!at || !to || step(at, to, dt)) return stop();
+      if (!at || !to || step(at, to, dt, tune)) return stop();
       draw();
       frame = requestAnimationFrame(tick);
+    };
+
+    const hideMark = () => {
+      mark.style.display = "none";
+      if (drawn) el.style.caretColor = "";
     };
 
     const retarget = () => {
       if (document.activeElement !== el || el.selectionStart !== el.selectionEnd) {
         at = to = null;
+        hideMark();
         return stop();
       }
       const r = caretBox(el, el.selectionEnd ?? 0);
-      const w = 2.2;
+      const cs = getComputedStyle(el);
+      const w = style?.caret === "block" ? parseFloat(cs.fontSize) * 0.6 : style?.width ?? 2.2;
       const target: Pt[] = [[r.x, r.y], [r.x + w, r.y], [r.x + w, r.y + r.h], [r.x, r.y + r.h]];
       to = target;
-      const cs = getComputedStyle(el);
       if (color) {
         canvas.style.color = color;
         fill = getComputedStyle(canvas).color;
+      } else if (style) {
+        fill = accent;
       } else {
         fill = cs.caretColor && cs.caretColor !== "auto" ? cs.caretColor : cs.color;
       }
       // Only a move between two spots inside the visible box smears.
       const W = el.clientWidth, H = el.clientHeight;
       const seen = ([x, y]: Pt) => x >= 0 && y >= 0 && x <= W && y <= H + 1;
+
+      // Our resting caret moves in this same frame, so it never lags the text.
+      if (drawn && target.every(seen)) {
+        const m = mark.style;
+        m.display = "block";
+        m.transform = `translate(${r.x}px, ${r.y}px)`;
+        m.width = `${w}px`;
+        m.height = `${r.h}px`;
+        m.backgroundColor = fill;
+        el.style.caretColor = "transparent";
+        for (const a of mark.getAnimations()) a.currentTime = 0; // solid while typing, then blink
+      } else {
+        hideMark();
+      }
+
       const far = at !== null && at.some((p, i) => Math.abs(p.x - target[i][0]) + Math.abs(p.y - target[i][1]) > 1);
       const corners = at?.map((c) => [c.x, c.y] as Pt) ?? [];
       if (!far || ![...corners, ...target].every(seen) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -180,7 +239,16 @@ export function SmearCaret({
     const onSelection = () => {
       if (document.activeElement === el) schedule();
     };
+    const restyle = () => {
+      configure();
+      at = null; // land at once in the new look
+      schedule();
+    };
 
+    configure();
+    const themeWatch = new MutationObserver(restyle);
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    window.addEventListener(CARET_EVENT, restyle);
     el.addEventListener("input", schedule);
     el.addEventListener("keydown", schedule);
     el.addEventListener("pointerup", schedule);
@@ -193,6 +261,8 @@ export function SmearCaret({
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(look);
+      themeWatch.disconnect();
+      window.removeEventListener(CARET_EVENT, restyle);
       el.removeEventListener("input", schedule);
       el.removeEventListener("keydown", schedule);
       el.removeEventListener("pointerup", schedule);
@@ -200,8 +270,64 @@ export function SmearCaret({
       el.removeEventListener("focus", schedule);
       el.removeEventListener("blur", schedule);
       document.removeEventListener("selectionchange", onSelection);
+      el.style.caretColor = "";
     };
   }, [textareaRef, color]);
 
-  return <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0" />;
+  return (
+    <>
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0" />
+      <div ref={caretRef} aria-hidden="true" className="tt-caret pointer-events-none absolute left-0 top-0" style={{ display: "none" }} />
+    </>
+  );
+}
+
+/** Alpha along the trail, tail (0) to caret (1), per trail look. */
+const FADES: Record<CaretStyle["trail"], [number, number][]> = {
+  fade: [[0, 0.05], [1, 0.85]],
+  taper: [[0, 0], [0.5, 0.35], [1, 0.9]],
+  chalk: [[0, 0.1], [1, 0.8]],
+  scan: [[0, 0.05], [1, 0.85]],
+  pixel: [[0, 0.15], [0.33, 0.15], [0.33, 0.4], [0.66, 0.4], [0.66, 0.7], [1, 0.7]],
+  cut: [[0, 0], [0.4, 0], [0.4, 0.85], [1, 0.85]],
+};
+
+/** A pen stroke: the two corners furthest behind pinch together, so the tail tapers. */
+function taper(pts: Pt[], hx: number, hy: number): Pt[] {
+  const order = pts.map((p, i) => [Math.hypot(p[0] - hx, p[1] - hy), i] as const).sort((a, b) => b[0] - a[0]);
+  const [a, b] = [order[0][1], order[1][1]];
+  const mx = (pts[a][0] + pts[b][0]) / 2, my = (pts[a][1] + pts[b][1]) / 2;
+  return pts.map((p, i) => (i === a || i === b ? [mx + (p[0] - mx) * 0.3, my + (p[1] - my) * 0.3] : p));
+}
+
+let chalk: CanvasPattern | null = null;
+let scan: CanvasPattern | null = null;
+
+/** Dusty, uneven grain (made once): the trail looks drawn with chalk. */
+function chalkPattern(ctx: CanvasRenderingContext2D) {
+  if (chalk) return chalk;
+  const c = document.createElement("canvas");
+  c.width = c.height = 48;
+  const g = c.getContext("2d")!;
+  for (let y = 0; y < 48; y += 2) {
+    for (let x = 0; x < 48; x += 2) {
+      g.fillStyle = `rgba(0,0,0,${0.2 + Math.random() * 0.8})`;
+      g.fillRect(x, y, 2, 2);
+    }
+  }
+  return (chalk = ctx.createPattern(c, "repeat"));
+}
+
+/** CRT scanlines: every third pixel row dimmed. */
+function scanPattern(ctx: CanvasRenderingContext2D) {
+  if (scan) return scan;
+  const c = document.createElement("canvas");
+  c.width = 1;
+  c.height = 3;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, 1, 2);
+  g.fillStyle = "rgba(0,0,0,0.4)";
+  g.fillRect(0, 2, 1, 1);
+  return (scan = ctx.createPattern(c, "repeat"));
 }
