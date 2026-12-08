@@ -18,7 +18,7 @@ services:
       - GOOGLE_MAX_GUESTS=${GOOGLE_MAX_GUESTS:-50}
       # Accounts that may download songs from YouTube Music / Spotify links
       # (music.py). Members only, never open-signup guests. Override in .env.
-      - MUSIC_USERS=${MUSIC_USERS:-@members}
+      - MUSIC_USERS=${MUSIC_USERS:-@everyone}
     restart: always
 
   nextjs:

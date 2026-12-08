@@ -8,8 +8,9 @@ that link.
 Stopping sharing revokes the token at once; deleting the note ends it too.
 
 Only the Next.js server calls the /public/* routes (with the internal key),
-for its /s/<token> page; the browser never talks to Flask directly. Open-signup
-guests can't create links, so strangers can't use the server to host files.
+for its /s/<token> page; the browser never talks to Flask directly. Everyone,
+open-signup guests included, can create links; guests' files still count
+against their storage cap.
 """
 import os
 import re
@@ -81,7 +82,7 @@ def manage_public_link(idea_id):
         _ensure_table(conn)
         if not _owned(conn, idea_id, user_id):
             return jsonify({'error': 'Not found'}), 404
-        allowed = not A._is_guest(user_id)
+        allowed = True  # members and guests alike
         has_thread = conn.execute('SELECT 1 FROM ideas WHERE parent_id = ? AND in_thread = 1 LIMIT 1',
                                   (idea_id,)).fetchone() is not None
         if request.method == 'GET':

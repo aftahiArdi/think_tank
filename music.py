@@ -2,7 +2,8 @@
 "Download" button, and the song is attached as MP3 or M4A.
 
 Kept apart from app.py on purpose, so the feature can be switched off (empty
-MUSIC_USERS; the default "@members" means every full member) or removed without touching anything else. It only adds rows to
+MUSIC_USERS; the default "@everyone" means every signed-in person, guests
+included, and "@members" only full members) or removed without touching anything else. It only adds rows to
 idea_media and files under uploads/<user>/, the same as an ordinary upload,
 plus its own music_jobs table.
 
@@ -86,10 +87,11 @@ def track_keys(text: str) -> list:
 
 
 def _allowed(user_id: int, username: str) -> bool:
-    """MUSIC_USERS lists who may download: usernames, and/or "@members" for every
-    full member (anyone not an open-signup guest). Empty switches the feature off."""
-    users = {u.strip().lower() for u in os.environ.get('MUSIC_USERS', '@members').split(',') if u.strip()}
-    if username in users:
+    """MUSIC_USERS lists who may download: usernames, "@members" for every full
+    member (anyone not an open-signup guest), or "@everyone" (the default) for
+    guests too. Everyone gets the same DAILY_LIMIT. Empty switches the feature off."""
+    users = {u.strip().lower() for u in os.environ.get('MUSIC_USERS', '@everyone').split(',') if u.strip()}
+    if '@everyone' in users or username in users:
         return True
     if '@members' in users:
         import app as A

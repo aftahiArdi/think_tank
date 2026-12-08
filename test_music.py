@@ -616,10 +616,15 @@ def test_a_music_jobs_table_from_an_older_version_is_upgraded(cl):
     assert {"user_id", "day", "palette", "phase"} <= cols
 
 
-def test_members_default_allows_members_but_not_guests(monkeypatch):
+def test_everyone_by_default_and_members_only_on_request(monkeypatch):
     import app as A
     monkeypatch.delenv("MUSIC_USERS", raising=False)
     monkeypatch.setattr(A, "_is_guest", lambda uid: int(uid == 7))
+    assert music._allowed(1, "member")
+    assert music._allowed(7, "stranger")
+    monkeypatch.setenv("MUSIC_USERS", "@everyone")
+    assert music._allowed(7, "stranger")
+    monkeypatch.setenv("MUSIC_USERS", "@members")
     assert music._allowed(1, "member")
     assert not music._allowed(7, "stranger")
     monkeypatch.setenv("MUSIC_USERS", "@members,stranger")

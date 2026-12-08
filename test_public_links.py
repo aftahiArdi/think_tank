@@ -70,14 +70,15 @@ def test_revoked_deleted_and_made_up_links_are_not_found(cl):
     assert cl.get('/public/../ideas', headers=P).status_code == 404
 
 
-def test_only_the_owner_manages_links_and_guests_cannot_make_them(cl, monkeypatch):
+def test_only_the_owner_manages_links_and_guests_can_make_them(cl, monkeypatch):
     import app as A
     theirs = note('not mine', user=2)
     assert cl.post(f'/ideas/{theirs}/public-link', headers=H).status_code == 404
     mine = note('mine')
     monkeypatch.setattr(A, '_is_guest', lambda uid: 1)
-    assert cl.post(f'/ideas/{mine}/public-link', headers=H).status_code == 403
-    assert cl.get(f'/ideas/{mine}/public-link', headers=H).get_json() == {'allowed': False, 'has_thread': False, 'link': None}
+    assert cl.post(f'/ideas/{mine}/public-link', headers=H).status_code == 200
+    got = cl.get(f'/ideas/{mine}/public-link', headers=H).get_json()
+    assert got['allowed'] is True and got['link'] is not None
 
 
 def test_public_routes_need_the_server_marker(cl):
