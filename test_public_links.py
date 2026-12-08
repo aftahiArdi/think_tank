@@ -76,7 +76,7 @@ def test_only_the_owner_manages_links_and_guests_can_make_them(cl, monkeypatch):
     assert cl.post(f'/ideas/{theirs}/public-link', headers=H).status_code == 404
     mine = note('mine')
     monkeypatch.setattr(A, '_is_guest', lambda uid: 1)
-    assert cl.post(f'/ideas/{mine}/public-link', headers=H).status_code == 200
+    assert cl.post(f'/ideas/{mine}/public-link', headers=H).status_code == 201
     got = cl.get(f'/ideas/{mine}/public-link', headers=H).get_json()
     assert got['allowed'] is True and got['link'] is not None
 
