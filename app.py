@@ -271,6 +271,10 @@ def init_db():
         cursor.execute("ALTER TABLE ideas ADD COLUMN category_id INTEGER REFERENCES categories(id)")
     if "starred" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+    # When the note was starred, so Starred can list newest stars first (and mix
+    # in feed posts by feed_stars.starred_at). NULL for stars made before this.
+    if "starred_at" not in ideas_cols:
+        cursor.execute("ALTER TABLE ideas ADD COLUMN starred_at DATETIME")
     if "user_id" not in ideas_cols:
         cursor.execute("ALTER TABLE ideas ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
     if "latitude" not in ideas_cols:
@@ -1638,14 +1642,14 @@ def starred_ideas():
             SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
                    i.latitude, i.longitude, i.location_name, i.parent_id, i.prompt,
                    c.name as category_name, c.color as category_color,
-                   u.username as owner_username,
+                   u.username as owner_username, i.starred_at,
                    CASE WHEN sf.id IS NOT NULL THEN 1 ELSE 0 END as is_shared
             FROM ideas i
             LEFT JOIN categories c ON i.category_id = c.id
             LEFT JOIN users u ON i.user_id = u.id
             LEFT JOIN shared_feed sf ON sf.idea_id = i.id
             WHERE i.user_id = ? AND i.starred = 1
-            ORDER BY i.timestamp DESC
+            ORDER BY COALESCE(i.starred_at, i.timestamp) DESC
             """,
             (user_id,),
         )
@@ -1680,6 +1684,8 @@ def starred_ideas():
             )
             for row in rows
         ]
+        for idea, row in zip(ideas, rows):
+            idea['starred_at'] = row['starred_at']
 
         conn.close()
         return jsonify({'ideas': ideas}), 200
@@ -3021,15 +3027,24 @@ def star_idea(idea_id):
         conn = get_conn()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        cursor.execute('UPDATE ideas SET starred = ? WHERE id = ? AND user_id = ?', (int(starred), idea_id, user_id))
+        # Starring an already-starred note keeps its original star time.
+        now = datetime.now(VANCOUVER_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute(
+            '''UPDATE ideas SET starred = ?,
+                   starred_at = CASE WHEN ? = 0 THEN NULL
+                                     WHEN starred = 1 AND starred_at IS NOT NULL THEN starred_at
+                                     ELSE ? END
+               WHERE id = ? AND user_id = ?''',
+            (int(starred), int(starred), now, idea_id, user_id),
+        )
         if cursor.rowcount == 0:
             conn.close()
             return jsonify({'error': 'Idea not found.'}), 404
         conn.commit()
 
         cursor.execute('''
-            SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.category_id,
-                   c.name as category_name, c.color as category_color
+            SELECT i.id, i.content, i.timestamp, i.media_type, i.has_media, i.starred, i.starred_at,
+                   i.category_id, c.name as category_name, c.color as category_color
             FROM ideas i
             LEFT JOIN categories c ON i.category_id = c.id
             WHERE i.id = ?
@@ -3056,6 +3071,7 @@ def star_idea(idea_id):
             'media_type': row['media_type'] or 'text',
             'has_media': bool(row['has_media']),
             'starred': bool(row['starred']),
+            'starred_at': row['starred_at'],
             'category': {'id': row['category_id'], 'name': row['category_name'], 'color': row['category_color']} if row['category_id'] else None,
             'media': media,
         }), 200
@@ -3663,7 +3679,7 @@ def get_starred_feed_posts():
         cursor = conn.cursor()
 
         cursor.execute('''
-            SELECT sf.id, sf.idea_id, sf.user_id, sf.shared_at,
+            SELECT sf.id, sf.idea_id, sf.user_id, sf.shared_at, fs.starred_at,
                    i.content,
                    u.username as author_username,
                    u.display_name as author_display_name,
@@ -3708,6 +3724,7 @@ def get_starred_feed_posts():
                 'media': media_by_idea.get(row['idea_id'], []),
                 'is_mine': row['user_id'] == user_id,
                 'viewer_starred': True,
+                'starred_at': row['starred_at'],
             })
 
         conn.close()

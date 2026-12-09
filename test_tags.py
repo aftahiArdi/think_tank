@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
             media_type TEXT DEFAULT 'text',
             has_media INTEGER DEFAULT 0,
             starred INTEGER DEFAULT 0,
+            starred_at DATETIME,
             category_id INTEGER,
             latitude REAL,
             longitude REAL,

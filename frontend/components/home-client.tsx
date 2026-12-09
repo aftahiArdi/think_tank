@@ -9,7 +9,7 @@ import Link from "next/link";
 import { fetchStarredIdeas } from "@/lib/api";
 import { Header } from "@/components/layout/header";
 import { BottomNav, type TabName } from "@/components/layout/bottom-nav";
-import { IdeaFeed } from "@/components/ideas/idea-feed";
+import { IdeaFeed, type StarredExtra } from "@/components/ideas/idea-feed";
 import { IdeaCard } from "@/components/ideas/idea-card";
 import { CaptureSheet, CAPTURE_OPEN_KEY, hasCaptureDraft } from "@/components/ideas/capture-sheet";
 import { WriteRoom, DESKTOP_QUERY } from "@/components/ideas/write-room";
@@ -278,9 +278,22 @@ export function HomeClient() {
     () => fetchStarredIdeas(),
   );
   // Timestamps are stored as "YYYY-MM-DD HH:MM:SS" — lexicographic compare matches chronological.
+  // Newest star first; stars from before starred_at existed sort by when the note was written.
   const starredIdeas = useMemo(
-    () => (starredResp ? [...starredResp.ideas].sort((a, b) => b.timestamp.localeCompare(a.timestamp)) : undefined),
+    () => (starredResp
+      ? [...starredResp.ideas].sort((a, b) =>
+          (b.starred_at ?? b.timestamp).localeCompare(a.starred_at ?? a.timestamp))
+      : undefined),
     [starredResp],
+  );
+  // Posts saved from the shared feed join the same Starred list, by when they were starred.
+  const starredExtras = useMemo<StarredExtra[]>(
+    () => starredFeedPosts.map((post) => ({
+      key: `post-${post.id}`,
+      at: post.starred_at ?? post.shared_at,
+      node: <FeedPostCard post={post} onUnstar={() => unstarPost(post.idea_id)} />,
+    })),
+    [starredFeedPosts, unstarPost],
   );
 
   // A new idea is stamped today, so it would be invisible inside a past range.
@@ -369,17 +382,7 @@ export function HomeClient() {
             starredIdeas={starredIdeas}
             onStarredStar={handleStarFromStarredTab}
             onViewModeChange={setFeedMode}
-            starredExtra={starredFeedPosts.length > 0 && (
-              <div className="space-y-3 mt-6">
-                <p className="text-[11px] font-semibold uppercase tracking-wider px-1"
-                  style={{ color: "var(--muted-foreground)" }}>
-                  Saved from feed
-                </p>
-                {starredFeedPosts.map(post => (
-                  <FeedPostCard key={post.id} post={post} onUnstar={() => unstarPost(post.idea_id)} />
-                ))}
-              </div>
-            )}
+            starredExtras={starredExtras}
           />
         )}
 

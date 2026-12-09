@@ -14,6 +14,10 @@ import { feedViewState } from "@/lib/feed-view-state";
 
 type ViewMode = "today" | "all" | "range" | "starred";
 type MediaFilter = "all" | "text" | "image" | "sketch" | "video" | "audio";
+/** Something other than an own note on the Starred list; `at` is when it was
+ *  starred, "YYYY-MM-DD HH:MM:SS" like idea timestamps so strings sort by time. */
+export type StarredExtra = { key: string; at: string; node: React.ReactNode };
+type StarredItem = StarredExtra | { key: string; at: string; idea: Idea };
 
 interface IdeaFeedProps {
   ideas: Idea[];
@@ -30,8 +34,9 @@ interface IdeaFeedProps {
   starredIdeas?: Idea[];
   /** Star toggles while the Starred filter is on (drops unstarred cards). */
   onStarredStar?: (id: number, starred: boolean) => void;
-  /** Shown under starred ideas, e.g. posts saved from the shared feed. */
-  starredExtra?: React.ReactNode;
+  /** Other starred things (posts saved from the shared feed), merged into the
+   *  Starred list by `at`, the time they were starred. */
+  starredExtras?: StarredExtra[];
   onViewModeChange?: (mode: ViewMode) => void;
 }
 
@@ -64,7 +69,7 @@ export function IdeaFeed({
   onRangeClear,
   starredIdeas,
   onStarredStar,
-  starredExtra,
+  starredExtras,
   onViewModeChange,
 }: IdeaFeedProps) {
   // Initial values come from feedViewState so returning from an idea's detail
@@ -275,7 +280,19 @@ export function IdeaFeed({
   );
   // hasMore is true if either: (a) we have in-memory ideas not yet rendered to the DOM, or
   // (b) the server has older pages we haven't fetched yet.
-  const hasMoreInMemory = filteredIdeas.length > visibleIdeas.length;
+  // Starred is one list, newest star first: own notes (by starred_at, or when
+  // written for stars older than that column) mixed with saved feed posts.
+  // No date headers, since the order is by star time, not note time.
+  const starredList = useMemo(() => {
+    if (viewMode !== "starred") return null;
+    const items: StarredItem[] = [
+      ...filteredIdeas.map((idea) => ({ key: `idea-${idea.id}`, at: idea.starred_at ?? idea.timestamp, idea })),
+      ...(starredExtras ?? []),
+    ];
+    return items.sort((a, b) => b.at.localeCompare(a.at));
+  }, [viewMode, filteredIdeas, starredExtras]);
+  const listLength = starredList ? starredList.length : filteredIdeas.length;
+  const hasMoreInMemory = listLength > visibleCount;
   // Today view only needs the server's older pages while the oldest loaded idea
   // is still from today. Without this the sentinel stayed visible under today's
   // short list and paged through the user's entire history in the background.
@@ -467,7 +484,7 @@ export function IdeaFeed({
         ))}
       </div>
 
-      {filteredIdeas.length === 0 && !(viewMode === "starred" && starredExtra) ? (
+      {listLength === 0 ? (
         <div className="flex flex-col items-center text-center py-16 gap-3" style={{ color: "var(--muted-foreground)" }}>
           <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
             style={{ backgroundColor: "var(--card)", border: "1px solid var(--border)" }}>
@@ -486,7 +503,17 @@ export function IdeaFeed({
         </div>
       ) : (
         <div className="space-y-1">
-          {grouped.map((group, gi) => (
+          {starredList ? (
+            <div className="space-y-2">
+              {starredList.slice(0, visibleCount).map((item) =>
+                "idea" in item ? (
+                  <IdeaCard key={item.key} idea={item.idea} onStar={onStarredStar ?? onStar} />
+                ) : (
+                  <div key={item.key}>{item.node}</div>
+                ),
+              )}
+            </div>
+          ) : grouped.map((group, gi) => (
             <div key={group.date}>
               {viewMode !== "today" && (
                 <div
@@ -527,7 +554,6 @@ export function IdeaFeed({
               Loading more…
             </div>
           )}
-          {viewMode === "starred" && !hasMore && starredExtra}
         </div>
       )}
 

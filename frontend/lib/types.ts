@@ -40,6 +40,8 @@ export interface Idea {
   media_type: "text" | "image" | "sketch" | "video" | "audio" | "file" | "mixed";
   has_media: boolean;
   starred: boolean;
+  /** When it was starred ("YYYY-MM-DD HH:MM:SS", Vancouver); null for older stars. */
+  starred_at?: string | null;
   owner_username: string;
   is_shared: boolean;
   category: Category | null;
@@ -74,6 +76,8 @@ export interface FeedPost {
   media: FeedMedia[];
   is_mine: boolean;
   viewer_starred: boolean;
+  /** When the viewer starred it; only sent by GET /feed/starred. */
+  starred_at?: string;
 }
 
 export interface FeedIdeaDetail {
