@@ -947,6 +947,7 @@ for _ext, _type in (('.m4a', 'audio/mp4'), ('.flac', 'audio/flac'), ('.wav', 'au
 
 
 import covers as _covers  # noqa: E402  album covers on audio
+import wav_fix as _wav_fix  # noqa: E402  float WAVs -> 16-bit PCM (Safari)
 import links as _links  # noqa: E402  one rule for "this note has a link"
 
 
@@ -3132,6 +3133,20 @@ def upload_file():
             except Exception:
                 # Keep the HEIC as-is rather than lose the photo; Safari can still show it.
                 app.logger.exception('HEIC conversion failed for %s', stored_filename)
+
+        if content_type.startswith('audio/') and _extension(stored_filename) == 'wav':
+            float_fmt = _wav_fix.float_wav_format(filepath)
+            if float_fmt:
+                # Safari can't play float WAVs: serve a 16-bit copy under the same
+                # name and keep the original beside it (never served).
+                original = os.path.splitext(filepath)[0] + '.float.wav'
+                try:
+                    os.replace(filepath, original)
+                    _wav_fix.convert_float_wav(original, filepath, float_fmt)
+                except Exception:
+                    app.logger.exception('WAV conversion failed for %s', stored_filename)
+                    if not os.path.exists(filepath) and os.path.exists(original):
+                        os.replace(original, filepath)
 
         file_size = os.path.getsize(filepath)
 
